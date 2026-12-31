@@ -50,7 +50,8 @@ import {
 } from './store'
 import { toolkit } from './tools'
 import { ModelSelect } from './models'
-import { Dialog, IconButton } from './common'
+import { Dialog, IconButton, Options } from './common'
+import { PricesDialog, ProviderDialog } from './providers'
 import { SessionMeter } from './usage'
 
 const navItems = [
@@ -132,7 +133,7 @@ function SessionList({ compact }: { compact: boolean }) {
               aria-label={label + status}
               aria-selected={selected}
               aria-controls={selected ? 'conversation' : undefined}
-              title={label + ' · ' + (profile(s.provider)?.name || s.provider) + status}
+              title={label + ' · ' + (profile(s.provider)?.name || 'Removed provider') + status}
               tabIndex={s === current ? 0 : -1}
               onClick={() => selectTab(s.id)}
               onDblClick={() => modal({ kind: 'rename', id: s.id })}
@@ -239,12 +240,12 @@ export function Sidebar() {
         <button
           class="provider-indicator"
           aria-label="Provider settings"
-          title={count + ' of ' + ui.profiles.length + ' provider keys detected'}
+          title={count + ' of ' + ui.profiles.length + ' providers configured'}
           onClick={() => show('settings')}
         >
           <i class={'dot' + (count ? ' ok' : '')} />
           <span class="nav-copy">
-            {count} provider {count === 1 ? 'key' : 'keys'} detected
+            {count} {count === 1 ? 'provider' : 'providers'} configured
           </span>
           <ChevronRight />
         </button>
@@ -355,6 +356,8 @@ export function Borders() {
   ) : null
 }
 function SessionSettings({ s }: { s: Session }) {
+  const locked = s.turns.some((t) => !t.direct)
+  const [mode, setMode] = useState(s.economy == null ? 'default' : s.economy ? 'economy' : 'standard')
   const [name, setName] = useState(s.title)
   const [key, setKey] = useState(s.cacheKey || '')
   const [brief, setBrief] = useState(s.brief || '')
@@ -367,6 +370,7 @@ function SessionSettings({ s }: { s: Session }) {
           s.brief = brief.trim()
           s.title = name.trim()
           s.cacheKey = key
+          s.economy = mode === 'default' ? undefined : mode === 'economy'
           dismiss()
           draw(true)
         }}
@@ -383,39 +387,52 @@ function SessionSettings({ s }: { s: Session }) {
           />
         </label>
         <div class="session-info">
-          <strong>{profile(s.provider)?.name}</strong>
+          <strong>{profile(s.provider)?.name || 'Removed provider'}</strong>
           <code>{s.model}</code>
           <span>
             {s.private ? 'Private · Memory only' : 'Saved locally'} ·{' '}
             {s.research ? 'Research on' : 'Research off'}
           </span>
         </div>
-        {(!s.turns.length || s.brief) && (
+        <div class="line-row">
+          <span class="grow">Request limits</span>
+          <Options
+            label="Session request limits"
+            value={mode}
+            options={[
+              ['default', 'Default · ' + (settings.economy ? 'Economy' : 'Standard')],
+              ['economy', 'Economy'],
+              ['standard', 'Standard'],
+            ]}
+            onChange={setMode}
+          />
+        </div>
+        {(!locked || s.brief) && (
           <label class="form-label">
             Session brief (optional)
             <textarea
               class="field brief-input"
               rows={3}
               aria-label="Session brief"
-              readOnly={!!s.turns.length}
+              readOnly={locked}
               placeholder="Background or a rubric to reuse across reviews…"
               value={brief}
               onInput={(e) => setBrief(e.currentTarget.value)}
             />
             <span class="small muted">
-              Included with the first user message to {profile(s.provider)?.name}. Stays fixed after
-              sending. Subagents receive only their assigned task.
+              Included with the first parent message to {profile(s.provider)?.name || 'the session model'}
+              . Stays fixed after sending. Subagents receive only their assigned task.
             </span>
           </label>
         )}
-        {(!s.turns.length || s.cacheKey) && (
+        {(!locked || s.cacheKey) && (
           <label class="form-label">
             Cache label (optional)
             <input
               class="field mono"
               aria-label="Cache label"
               value={key}
-              disabled={!!s.turns.length}
+              disabled={locked}
               maxLength={64}
               placeholder="e.g. review-v1"
               onInput={(e) => setKey(e.currentTarget.value)}
@@ -491,7 +508,7 @@ function Palette() {
     },
     ...sortedTabs().map((t) => ({
       title: title(t),
-      detail: 'Session · ' + profile(t.provider)?.name,
+      detail: 'Session · ' + (profile(t.provider)?.name || 'Removed provider'),
       icon: t.pinned ? Pin : MessageSquare,
       run: () => selectTab(t.id),
     })),
@@ -607,6 +624,8 @@ export function ModalLayer() {
       </Dialog>
     )
   if (m.kind === 'palette') return <Palette />
+  if (m.kind === 'provider') return <ProviderDialog action={m.action} id={m.id} />
+  if (m.kind === 'prices') return <PricesDialog route={m.route} />
   if (m.kind === 'model') return <ModelSelect s={db.tabs.find((t) => t.id === m.id)!} />
   if (m.kind === 'rename') return <SessionSettings s={db.tabs.find((t) => t.id === m.id)!} />
   if (m.kind === 'probe')

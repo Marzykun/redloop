@@ -1,7 +1,16 @@
 import { useEffect, useState } from 'preact/hooks'
 import { Activity, Clock3, Database, Gauge } from 'lucide-preact'
-import { active, profile, selectUsage, show, type Usage, type Turn, type Session } from './store'
-import { aggregate } from './metrics'
+import {
+  active,
+  profile,
+  settings,
+  selectUsage,
+  show,
+  type Usage,
+  type Turn,
+  type Session,
+} from './store'
+import { aggregate, estimate, dollars } from './metrics'
 import { duration, num, percent } from './common'
 
 export const speed = (value: number | null) => (value == null ? '—' : value.toFixed(1) + ' tok/s')
@@ -28,7 +37,8 @@ export function SessionMeter({ compact }: { compact: boolean }) {
   }, [])
   const list = s.turns.flatMap((t) => t.usage)
   const total = aggregate(list)
-  const latest = list.findLast((r) => !r.agent)
+  const cost = estimate(list, settings.prices)
+  const latest = list.findLast((r) => !r.agent) ?? list.at(-1)
   const hit = list.findLast((r) => !r.agent && r.cached != null && r.cached > 0)
   const known = list.reduce((sum, r) => sum + (r.input ?? 0) + (r.output ?? 0), 0)
   const tokens =
@@ -46,6 +56,7 @@ export function SessionMeter({ compact }: { compact: boolean }) {
         num(total.cached) +
         ' cached · ' +
         label +
+        (cost ? ' · Estimated ' + dollars(cost.total) : '') +
         (hit?.at ? ' · last hit ' + elapsed(now - hit.at) + ' ago' : '')
       }
     >
@@ -60,11 +71,18 @@ export function SessionMeter({ compact }: { compact: boolean }) {
       <small class="clip">
         {list.length ? num(total.cached) + ' cached · ' + label : 'Session usage'}
       </small>
+      {cost && (
+        <small class="clip">
+          Est. {dollars(cost.total)}
+          {cost.discount > 0 ? ' · ' + dollars(cost.discount) + ' saved' : ''}
+        </small>
+      )}
     </button>
   )
 }
 export function ExchangeUsage({ turn, s }: { turn: Turn; s: Session }) {
   const u = aggregate(turn.usage)
+  const cost = estimate(turn.usage, settings.prices)
   const elapsedMs = turn.wallMs ?? u.time
   const agents = turn.usage.filter((r) => r.agent)
   return (
@@ -85,12 +103,17 @@ export function ExchangeUsage({ turn, s }: { turn: Turn; s: Session }) {
           <Database />
           {u.percent === null ? 'Cache unknown' : percent(u.percent) + ' cached'}
         </span>
+        {cost && <span>Est. {dollars(cost.total)}</span>}
       </summary>
       <div class="turn-detail">
         <span>
           {turn.usage.length} model {turn.usage.length === 1 ? 'request' : 'requests'} ·{' '}
           {duration(u.time)} on requests · {num(u.total)} total tokens
         </span>
+        {cost && cost.discount > 0 && <span>Estimated cache discount {dollars(cost.discount)}</span>}
+        {!cost && !!turn.usage.length && (
+          <span>Estimates need rates for each model and reported token counts.</span>
+        )}
         {u.first != null && <span>First visible text in {duration(u.first)}</span>}
         <span>Throughput includes model latency and excludes time waiting for tool approvals.</span>
         {!!agents.length &&
@@ -113,12 +136,15 @@ export function CacheNote({ list }: { list: Usage[] }) {
     const timer = setInterval(() => setNow(Date.now()), 5000)
     return () => clearInterval(timer)
   }, [])
-  const row = list.findLast((r) => !r.agent)
+  const row = list.findLast((r) => !r.agent) ?? list.at(-1)
+  const cost = estimate(list, settings.prices)
   const last = list.findLast((r) => r.cached != null && r.cached > 0)
   const u = aggregate(list)
   return (
     <div class="cache-note">
       <span>{num(u.total)} total tokens</span>
+      {cost && <span>Estimated {dollars(cost.total)}</span>}
+      {cost && cost.discount > 0 && <span>Cache discount {dollars(cost.discount)}</span>}
       <span>{num(u.output)} output</span>
       <span>{speed(u.tps)}</span>
       <span title="Only explicit provider expiration timestamps are shown. No background requests are sent.">

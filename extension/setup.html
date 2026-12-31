@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="icon32.png" />
+    <title>Tab Link · Redloop</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font:
+          16px/1.55 "Segoe UI",
+          system-ui,
+          sans-serif;
+        background: #111113;
+        color: #f2efed;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        display: grid;
+        min-height: 100vh;
+        margin: 0;
+        place-items: center;
+        background: radial-gradient(
+          ellipse 62% 46% at 50% 0,
+          #2b1b1b,
+          transparent
+        );
+      }
+      main {
+        width: min(596px, 100%);
+        padding: 48px 24px;
+      }
+      header,
+      .connection,
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .brand {
+        font-size: 18px;
+        letter-spacing: -0.5px;
+        font-weight: 600;
+        gap: 9px;
+      }
+      header span {
+        font-size: 14px;
+        color: #a19d9b;
+        border-left: 1px solid #474345;
+        padding-left: 12px;
+      }
+      h1 {
+        font-size: clamp(30px, 6vw, 42px);
+        line-height: 1.13;
+        letter-spacing: -0.045em;
+        font-weight: 600;
+        margin: 36px 0 12px;
+      }
+      p {
+        margin: 0;
+        color: #b3afaf;
+        text-wrap: pretty;
+      }
+      .connection {
+        background: #1d1d20;
+        border: 1px solid #36363a;
+        border-radius: 13px;
+        padding: 16px 18px;
+        margin: 28px 0 34px;
+        flex-wrap: wrap;
+      }
+      .connection:before {
+        content: "";
+        border-radius: 50%;
+        height: 8px;
+        width: 8px;
+        background: #e7b468;
+        box-shadow: 0 0 0 4px #e7b46818;
+      }
+      .connection[data-state="ready"]:before {
+        background: #72d7a4;
+        box-shadow: 0 0 0 4px #72d7a418;
+      }
+      #state {
+        flex: 1;
+        font-size: 15px;
+        font-weight: 600;
+        min-width: 130px;
+      }
+      #hint {
+        font-size: 14px;
+      }
+      button,
+      kbd {
+        color: #eee;
+        background: #29292e;
+        border: 1px solid #444449;
+        border-radius: 7px;
+      }
+      button {
+        font:
+          500 14px "Segoe UI",
+          system-ui,
+          sans-serif;
+        cursor: pointer;
+        padding: 8px 13px;
+      }
+      button:hover {
+        background: #39393d;
+      }
+      button:disabled {
+        opacity: 0.55;
+      }
+      kbd {
+        display: inline-block;
+        font:
+          13px/1.6 ui-monospace,
+          Consolas,
+          monospace;
+        padding: 0 6px;
+        border-radius: 5px;
+      }
+      ol {
+        padding: 0;
+        list-style: none;
+        counter-reset: step;
+        display: grid;
+        gap: 20px;
+      }
+      li {
+        position: relative;
+        counter-increment: step;
+        padding-left: 40px;
+        font-size: 15px;
+      }
+      li:before {
+        content: counter(step);
+        color: #f49f8e;
+        background: #fa968518;
+        position: absolute;
+        left: 0;
+        top: 1px;
+        font:
+          600 13px/26px ui-monospace,
+          Consolas,
+          monospace;
+        width: 26px;
+        text-align: center;
+        border-radius: 50%;
+      }
+      strong {
+        display: block;
+        font-weight: 600;
+        margin-bottom: 3px;
+      }
+      footer {
+        margin-top: 34px;
+        border-top: 1px solid #343437;
+        padding-top: 20px;
+        color: #969699;
+        font-size: 13px;
+      }
+    </style>
+    <script defer src="setup.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="brand">
+          <img width="28" height="28" src="icon48.png" alt="" />Redloop
+        </div>
+        <span>Tab Link</span>
+      </header>
+      <h1>Choose a page to share.</h1>
+      <p>
+        Link one tab at a time. You can preview the text in Redloop before you
+        let a model read it.
+      </p>
+      <section class="connection" aria-live="polite">
+        <span id="state">Checking Redloop…</span>
+        <button type="button" id="check">Check again</button>
+        <p id="hint" hidden></p>
+      </section>
+      <ol>
+        <li>
+          <strong>Open a research page</strong>
+          <p>Go to an HTTP or HTTPS page. Keep the Redloop desktop app open.</p>
+        </li>
+        <li>
+          <strong>Turn on Tab Link</strong>
+          <p>
+            Click Redloop Tab Link in the Extensions menu<span
+              id="shortcut"
+              hidden
+            >
+              or press <kbd></kbd></span
+            >. The ON badge marks a linked tab.
+          </p>
+        </li>
+        <li>
+          <strong>Review the excerpt</strong>
+          <p>
+            In Redloop, open Extensions and select Preview locally. Click the
+            extension again or leave the page to disconnect.
+          </p>
+        </li>
+      </ol>
+      <footer>
+        Other tabs, cookies and form fields stay out of the excerpt. Check
+        visible text for sensitive details before sharing. Use the separate
+        testing browser for public research only.
+      </footer>
+    </main>
+  </body>
+</html>

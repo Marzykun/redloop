@@ -4,6 +4,7 @@ import {
   available,
   effective,
   loadAll,
+  loadModels,
   exactMention,
   routes,
   supportsTools,
@@ -17,13 +18,23 @@ export type ToolId =
 export type Service = 'paper_search' | 'advisory_lookup'
 type ToolName = Service | 'inspect_evidence' | 'browser_read' | 'delegate_task' | 'list_models'
 type BrowserStatus = {
+  researchBrowser?: boolean
   enabled: boolean
   connected: boolean
   origin: string
   directory: string | null
   error?: string
 }
-export type Profile = { id: string; name: string; model: string; base: string; configured: boolean }
+export type Prices = { input: number; cached: number; output: number }
+export type Profile = {
+  custom?: boolean
+  keyless?: boolean
+  id: string
+  name: string
+  model: string
+  base: string
+  configured: boolean
+}
 export type Usage = {
   input: number | null
   cached: number | null
@@ -37,6 +48,7 @@ export type Usage = {
   agent?: boolean
   at?: number
   correct?: boolean
+  prices?: Prices
 }
 type Activity =
   'waiting' | 'thinking' | 'answering' | 'approval' | 'research' | 'pause' | 'delegating' | 'inspecting'
@@ -51,6 +63,7 @@ type Run = {
   wallMs?: number
 }
 export type Turn = Run & {
+  direct?: Route
   prompt: string
   text: string
   calls: { name: ToolName; text: string; allowed: boolean }[]
@@ -68,6 +81,8 @@ export type Session = {
   model: string
   research: boolean
   assist?: boolean
+  economy?: boolean
+  directReply?: boolean
   cacheKey?: string
   brief?: string
   draft: string
@@ -79,6 +94,9 @@ type Settings = {
   motion: boolean
   stream: boolean
   privateDefault: boolean
+  economy: boolean
+  directReplies: boolean
+  prices: Record<string, Prices>
   provider: string
   overrides: Record<string, string>
   catalogs: Record<string, Catalog>
@@ -90,12 +108,22 @@ type Settings = {
 type Workspace = { version: 1; tabs: Session[]; active: string; probes: Probe[]; settings: Settings }
 type Modal =
   | { kind: 'palette' }
+  | { kind: 'provider'; action: 'add' | 'rotate' | 'remove'; id?: string }
+  | { kind: 'prices'; route: Route }
   | { kind: 'rename' | 'delete'; id: string }
   | { kind: 'close' | 'clear' | 'clearTests' | 'unsaved' }
   | { kind: 'model'; id: string }
   | { kind: 'probe'; provider: string; model: string; turns: number }
 type Incoming =
-  | { type: 'boot'; profiles: Profile[]; state: Workspace | null; error: string | null; check: boolean }
+  | { type: 'providerChanged'; id?: string; profiles?: Profile[]; error?: string }
+  | {
+      type: 'boot'
+      providerError?: string
+      profiles: Profile[]
+      state: Workspace | null
+      error: string | null
+      check: boolean
+    }
   | { type: 'profiles'; profiles: Profile[] }
   | { type: 'catalog'; provider: string; models?: Model[]; error?: string }
   | ({ type: 'browser' } & BrowserStatus)
@@ -142,6 +170,9 @@ export const settings: Settings = {
   motion: true,
   stream: true,
   privateDefault: false,
+  economy: false,
+  directReplies: false,
+  prices: {},
   provider: 'sable',
   overrides: {},
   catalogs: {},
@@ -159,6 +190,9 @@ export const ui = {
   tool: null as ToolId | null,
   modal: null as Modal | null,
   profiles: [] as Profile[],
+  vaultError: '',
+  providerError: '',
+  providerPending: false,
   notice: '',
   storageError: '',
   locked: false,
@@ -176,6 +210,14 @@ export const ui = {
 export const active = () => db.tabs.find((t) => t.id === db.active)!
 export const profile = (id: string) => ui.profiles.find((p) => p.id === id)!
 export const modelFor = effective
+export const priceKey = (r: Route) => r.provider + '/' + r.model
+export const economy = (s: Session) => s.economy ?? settings.economy
+export const directReply = (s: Session) => s.directReply ?? settings.directReplies
+export const smallBudget = { output: 1024, worker: 384, rounds: 3, workers: 1 }
+export function editProvider(action: 'add' | 'rotate' | 'remove', id?: string) {
+  ui.providerError = ''
+  modal({ kind: 'provider', action, id })
+}
 export const pending = (s: Session) => (s.turns.at(-1)?.phase ? s.turns.at(-1) : undefined)
 export const currentProbe = () => db.probes.find((p) => p.phase)
 export const sortedTabs = () =>
@@ -297,7 +339,7 @@ function blank(id: string, privateMode: boolean): Session {
     pinned: false,
     private: privateMode,
     research: false,
-    assist: true,
+    assist: !settings.economy,
     provider: id,
     model: modelFor(id),
     draft: '',
@@ -315,6 +357,7 @@ export function reuseSetup(s: Session) {
   const copy = newSession(s.provider, s.private)
   copy.model = s.model
   copy.assist = s.assist
+  copy.economy = s.economy
   copy.research = s.research
   copy.cacheKey = s.cacheKey
   copy.brief = s.brief
@@ -377,24 +420,32 @@ export function submit(s: Session) {
   const prompt = s.draft.trim()
   if (!prompt || pending(s)) return
   if (bytes(prompt) > maxMessage) return notify('Shorten the message to 256 KiB or less.')
-  if (!available(s)) return modal({ kind: 'model', id: s.id })
   const mention = exactMention(prompt)
+  if (!available(s) && !(mention && directReply(s) && profile(s.provider)))
+    return modal({ kind: 'model', id: s.id })
   if (prompt.startsWith('@') && !mention)
     return notify('Choose an enabled model after @, then enter its task.')
   if (mention && (!available(mention.target) || !mention.task))
     return notify('Choose an enabled subagent and include a task.')
   if (mention && [...mention.task].length > 8000)
     return notify('Limit subagent tasks to 8,000 characters.')
-  if (!s.turns.length && !supportsTools(s)) {
+  if (!s.turns.some((t) => !t.direct) && !supportsTools(s)) {
     s.assist = false
     s.research = false
   }
-  const history = s.turns.filter(finished)
+  const direct = !!mention && directReply(s)
+  const history = direct ? [] : s.turns.filter((t) => finished(t) && !t.direct)
   const prior = history.flatMap((t) => [
     { role: 'user', content: t.prompt },
     { role: 'assistant', content: t.text },
   ])
-  const turn: Turn = { ...newRun(), prompt, text: '', calls: [] }
+  const turn: Turn = {
+    ...newRun(),
+    prompt,
+    text: '',
+    calls: [],
+    direct: direct ? mention?.target : undefined,
+  }
   const job = {
     id: turn.id,
     tab: s.id,
@@ -402,13 +453,15 @@ export function submit(s: Session) {
     provider: s.provider,
     model: s.model,
     stream: settings.stream,
-    research: s.research,
-    assist: !!s.assist,
-    evidence: evidence.has(s.id),
-    routes: s.assist || mention ? routes() : [],
+    research: !direct && s.research,
+    assist: !direct && !!s.assist,
+    evidence: !direct && evidence.has(s.id),
+    routes: direct && mention ? [mention.target] : s.assist || mention ? routes() : [],
     delegate: mention?.target,
-    cacheKey: s.cacheKey || '',
-    brief: s.brief || '',
+    direct,
+    budget: economy(s) ? smallBudget : undefined,
+    cacheKey: direct ? '' : s.cacheKey || '',
+    brief: direct ? '' : s.brief || '',
     prompt: mention?.task ?? prompt,
     prior,
     parent: history.at(-1)?.id || '',
@@ -419,6 +472,7 @@ export function submit(s: Session) {
   s.at = turn.at
   s.turns.push(turn)
   s.draft = ''
+  delete s.directReply
   post('start', { job })
   draw(true)
 }
@@ -492,6 +546,7 @@ function receive(e: Incoming) {
     case 'boot':
       ui.profiles = e.profiles
       ui.check = !!e.check
+      ui.vaultError = e.providerError || ''
       ui.storageError = e.error || ''
       ui.locked = !!e.error
       restore(e.state)
@@ -529,6 +584,36 @@ function receive(e: Incoming) {
     case 'catalog':
       acceptCatalog(e.provider, e.models, e.error)
       return
+    case 'providerChanged': {
+      ui.providerPending = false
+      if (e.error || !e.id || !e.profiles) {
+        ui.providerError = e.error || 'The provider could not be saved.'
+        if (ui.modal?.kind !== 'provider') notify(ui.providerError)
+        draw()
+        return
+      }
+      const id = e.id
+      ui.profiles = e.profiles
+      if (ui.modal?.kind === 'provider') modal(null)
+      if (!profile(id)) {
+        if (settings.provider === id)
+          settings.provider = ui.profiles.find((p) => p.configured)?.id || ui.profiles[0].id
+        if (ui.probeProvider === id) ui.probeProvider = settings.provider
+        settings.favorites = settings.favorites.filter((r) => r.provider !== id)
+        for (const map of [settings.catalogs, settings.hidden, settings.overrides, settings.custom])
+          delete map[id]
+        for (const key of Object.keys(settings.prices))
+          if (key.startsWith(id + '/')) delete settings.prices[key]
+        notify('Provider removed. Previous conversations are still available.')
+      } else {
+        loadModels(id, true)
+        notify(
+          profile(id).name + ' saved. Choose it in the model picker or use @' + profile(id).name + '.',
+        )
+      }
+      draw(true)
+      return
+    }
     case 'profiles':
       ui.profiles = e.profiles
       loadAll(true)
@@ -589,7 +674,14 @@ function receive(e: Incoming) {
       }
       break
     case 'usage':
-      run.usage.push({ ...e.usage, at: Date.now() })
+      run.usage.push({
+        ...e.usage,
+        at: Date.now(),
+        prices:
+          e.usage.provider && e.usage.model
+            ? settings.prices[priceKey({ provider: e.usage.provider, model: e.usage.model })]
+            : undefined,
+      })
       break
     case 'check':
       if (run.usage.length) run.usage.at(-1)!.correct = e.correct

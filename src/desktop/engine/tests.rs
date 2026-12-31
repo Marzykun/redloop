@@ -100,6 +100,7 @@ async fn approval_denial_and_stream_keep_exact_native_prefix() {
         observed.lock().unwrap().push(v);
     });
     let api = Api {
+        provider: "sable",
         root: &root,
         key: "synthetic-test-only",
         model: "test-model",
@@ -166,6 +167,7 @@ async fn invalid_inputs_rejected_before_request() {
     let emit: Emit = Arc::new(|_| panic!("Unexpected request"));
     let engine = Engine::new().unwrap();
     let api = Api {
+        provider: "sable",
         root: "",
         key: "synthetic-test-only",
         model: "test-model",
@@ -200,6 +202,7 @@ async fn subagent_replies_are_isolated_bounded_and_metered() {
     let observed = output.clone();
     let emit: Emit = Arc::new(move |v| observed.lock().unwrap().push(v));
     let worker = Api {
+        provider: "sable",
         root: &root,
         key: "synthetic-test-only",
         model: "worker/model",
@@ -207,7 +210,7 @@ async fn subagent_replies_are_isolated_bounded_and_metered() {
         out: &emit,
     };
     assert_eq!(
-        tools::worker_reply(&worker, "Only this task")
+        tools::worker_reply(&worker, "Only this task", 2048)
             .await
             .unwrap(),
         "A second opinion"
@@ -245,6 +248,7 @@ async fn explicit_delegation_requires_a_listed_route_and_current_approval() {
         }
     });
     let api = Api {
+        provider: "sable",
         root: "",
         key: "synthetic-test-only",
         model: "test-model",
@@ -292,6 +296,7 @@ async fn stable_prefix_and_local_inspection_never_forward_an_unapproved_preview(
         }
     });
     let api = Api {
+        provider: "sable",
         root: &root,
         key: "synthetic-test-only",
         model: "test-model",
@@ -384,6 +389,7 @@ async fn model_requested_delegation_shares_only_an_approved_task() {
         saved.lock().unwrap().push(event);
     });
     let api = Api {
+        provider: "sable",
         root: &parent,
         key: "synthetic-test-only",
         model: "parent-model",
@@ -425,4 +431,141 @@ async fn model_requested_delegation_shares_only_an_approved_task() {
             .collect::<String>(),
         "Finished."
     );
+}
+
+#[tokio::test]
+async fn direct_reply_only_spends_one_worker_call_without_changing_parent_history() {
+    let (child, capture_child) = fixture(vec![response(
+        json!({"role":"assistant","content":"Only my answer."}),
+    )]);
+    let mut engine = Engine::new().unwrap();
+    engine.worker_fixture = Some(child);
+    let mut job = model_job();
+    job.direct = true;
+    job.assist = true;
+    job.brief = "private parent instructions".into();
+    job.prior = vec![Line {
+        role: "user".into(),
+        content: "parent notes".into(),
+    }];
+    job.routes =
+        serde_json::from_value(json!([{"provider":"martllm","model":"worker-model"}])).unwrap();
+    job.delegate = Some(job.routes[0].clone());
+    job.budget = Budget {
+        output: 1024,
+        worker: 384,
+        rounds: 3,
+        workers: 1,
+    };
+    let (tx, rx) = mpsc::channel(1);
+    let log = Arc::new(Mutex::new(vec![]));
+    let sink = log.clone();
+    let emit: Emit = Arc::new(move |event| {
+        if event["type"] == "approval" {
+            tx.try_send(Decision::Approval(
+                event["token"].as_u64().unwrap() as usize,
+                true,
+            ))
+            .unwrap();
+        }
+        sink.lock().unwrap().push(event);
+    });
+    // This URL is intentionally invalid. Any parent request fails the test.
+    let api = Api {
+        provider: "sable",
+        root: "",
+        key: "synthetic-test-only",
+        model: "parent",
+        http: &engine.http,
+        out: &emit,
+    };
+    engine.chat(&api, &job, rx).await.unwrap();
+    let calls = capture_child.join().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0]["max_tokens"], 384);
+    assert_eq!(calls[0]["messages"][1]["content"], job.prompt);
+    assert!(!calls[0].to_string().contains("parent notes"));
+    assert!(!calls[0].to_string().contains(&job.brief));
+    assert!(!calls[0].to_string().contains(&job.cache_key));
+    assert!(engine.transcripts.lock().unwrap().is_empty());
+    let events = log.lock().unwrap();
+    assert_eq!(events.iter().filter(|v| v["type"] == "usage").count(), 1);
+    assert!(
+        events
+            .iter()
+            .any(|v| v["usage"]["provider"] == "martllm" && v["usage"]["agent"] == true)
+    );
+    assert_eq!(
+        events.last().unwrap(),
+        &json!({"type":"delta","text":"Only my answer."})
+    );
+}
+
+#[tokio::test]
+async fn budget_stops_before_an_unusable_tool_call_and_limits_output() {
+    let engine = Engine::new().unwrap();
+    let mut job = model_job();
+    job.research = false;
+    job.assist = true;
+    job.budget = Budget {
+        output: 1024,
+        worker: 384,
+        rounds: 1,
+        workers: 1,
+    };
+    let tool = json!({"role":"assistant","content":null,"tool_calls":[{
+        "id":"tool","type":"function","function":{"name":"delegate_task","arguments":"{}"}
+    }]});
+    let (parent, capture) = fixture(vec![response(tool)]);
+    let emit: Emit = Arc::new(|event| assert_ne!(event["type"], "approval"));
+    let api = Api {
+        provider: "sable",
+        root: &parent,
+        key: "synthetic-test-only",
+        model: "parent",
+        http: &engine.http,
+        out: &emit,
+    };
+    let err = engine
+        .chat(&api, &job, mpsc::channel(1).1)
+        .await
+        .unwrap_err();
+    assert!(err.contains("limit of 1"));
+    let requests = capture.join().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0]["max_tokens"], 1024);
+    assert!(engine.transcripts.lock().unwrap().is_empty());
+}
+
+#[test]
+fn invalid_request_caps_are_rejected() {
+    for b in [
+        Budget {
+            rounds: 0,
+            ..Budget::default()
+        },
+        Budget {
+            rounds: 17,
+            ..Budget::default()
+        },
+        Budget {
+            workers: 4,
+            ..Budget::default()
+        },
+        Budget {
+            worker: 0,
+            ..Budget::default()
+        },
+        Budget {
+            worker: 2049,
+            ..Budget::default()
+        },
+        Budget {
+            output: 131073,
+            ..Budget::default()
+        },
+    ] {
+        assert!(b.validate().is_err());
+    }
+    assert!(Budget::default().validate().is_ok());
 }

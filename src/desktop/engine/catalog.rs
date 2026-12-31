@@ -1,4 +1,4 @@
-use super::{Engine, PROFILES, storage};
+use super::{Engine, providers};
 use crate::Result;
 use serde_json::{Value, json};
 use std::{
@@ -62,11 +62,8 @@ fn parse_page(
 
 impl Engine {
     pub async fn catalog(&self, id: &str) -> Result<Vec<Value>> {
-        let profile = PROFILES
-            .iter()
-            .find(|p| p.id == id)
-            .ok_or("Unknown provider.")?;
-        let key = storage::key(id).ok_or("No key detected. Set the provider key and refresh.")?;
+        let profile = providers::resolve(id)?;
+        let key = profile.key()?;
         let url = reqwest::Url::parse(&format!("{}/models", profile.root))
             .map_err(|_| "Invalid provider address.")?;
         let mut models = BTreeMap::new();
@@ -77,12 +74,8 @@ impl Engine {
             if let Some(cursor) = after.take() {
                 page.query_pairs_mut().append_pair("after", &cursor);
             }
-            let request = self
-                .http
-                .get(page)
-                .bearer_auth(&key)
-                .timeout(Duration::from_secs(18));
-            let mut response = request
+            let request = self.http.get(page).timeout(Duration::from_secs(18));
+            let mut response = providers::authorize(request, key)
                 .send()
                 .await
                 .map_err(|_| "Could not reach the model catalog.")?;
@@ -105,7 +98,7 @@ impl Engine {
             }
             let body =
                 serde_json::from_slice(&data).map_err(|_| "Invalid model catalog response.")?;
-            match parse_page(&body, &key, &mut models)? {
+            match parse_page(&body, key, &mut models)? {
                 Some(cursor) if seen.insert(cursor.clone()) => after = Some(cursor),
                 Some(_) => return Err("Provider returned a repeated page.".into()),
                 None if models.is_empty() => {

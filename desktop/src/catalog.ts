@@ -26,7 +26,7 @@ export function models(id: string): Model[] {
   const cached = settings.catalogs[id]
   const defaults = [p.model, settings.overrides[id]].filter(Boolean)
   const base: Model[] = cached?.models ?? [...new Set(defaults)].map((id) => ({ id }))
-  const extra = settings.custom[id] || []
+  const extra = [...new Set([...(p.custom ? defaults : []), ...(settings.custom[id] || [])])]
   if (!extra.length) return base
   return [...base, ...extra.filter((model) => !base.some((m) => m.id === model)).map((id) => ({ id }))]
 }
@@ -86,7 +86,13 @@ export function matches(r: Route, query: string, meta?: Model) {
     .toLowerCase()
     .split(/[\s/]+/)
     .filter(Boolean)
-  const haystack = (r.provider + ' ' + r.model + ' ' + (meta?.name || '')).toLowerCase()
+  const haystack = (
+    (profile(r.provider)?.name || r.provider) +
+    ' ' +
+    r.model +
+    ' ' +
+    (meta?.name || '')
+  ).toLowerCase()
   return tokens.every((token) => haystack.includes(token))
 }
 export function routes(query = ''): Route[] {
@@ -102,9 +108,12 @@ export function routes(query = ''): Route[] {
 export function displayRoute(r: Route) {
   return r.model + ' (' + (profile(r.provider)?.name || r.provider) + ')'
 }
+export function routeId(name: string) {
+  return ui.profiles.find((p) => p.name.toLowerCase() === name.toLowerCase())?.id ?? name.toLowerCase()
+}
 export function exactMention(text: string): { target: Route; task: string } | null {
   const match = text.match(/^@([a-zA-Z0-9_-]+)\/(\S+)\s+([\s\S]+)$/)
   if (!match) return null
-  const target = { provider: match[1].toLowerCase(), model: match[2] }
+  const target = { provider: routeId(match[1]), model: match[2] }
   return { target, task: match[3].trim() }
 }

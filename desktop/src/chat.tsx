@@ -5,6 +5,7 @@ import {
   loading,
   loadAll,
   routes,
+  routeId,
   supportsTools,
   type Route,
 } from './catalog'
@@ -40,6 +41,8 @@ import {
   cancel,
   copy,
   decide,
+  directReply,
+  economy,
   draw,
   finished,
   maxMessage,
@@ -174,9 +177,13 @@ function Approval({ turn, s }: { turn: Turn; s: Session }) {
       ? 'Share this excerpt with ' + parent + '?'
       : 'Allow a lookup on ' + services[a.name] + '?'
   const detail = agent
-    ? 'Only this task goes to the subagent. Its answer returns to ' +
-      parent +
-      '. Both providers may charge for the requests.'
+    ? turn.direct
+      ? 'One request to ' +
+        target +
+        '. Only this task is sent. The reply stays out of the parent conversation.'
+      : 'Only this task goes to the subagent. Its answer returns to ' +
+        parent +
+        '. Both providers may charge for the requests.'
     : preview
       ? 'Review the full excerpt. If approved, it becomes part of this conversation.'
       : 'The query goes to ' + services[a.name] + '. Its response returns to ' + parent + '.'
@@ -214,7 +221,8 @@ function Approval({ turn, s }: { turn: Turn; s: Session }) {
 
 function Exchange({ turn, s }: { turn: Turn; s: Session }) {
   const u = aggregate(turn.usage)
-  const p = profile(s.provider)
+  const author = turn.direct ?? s
+  const p = profile(author.provider)
   const failed = turn.error || turn.cancelled
   return (
     <article class="exchange">
@@ -227,8 +235,9 @@ function Exchange({ turn, s }: { turn: Turn; s: Session }) {
       <section class="assistant-message">
         <div class="response-head">
           <img src="./logo.svg" alt="" width="19" height="19" />
-          <strong>{p?.name || s.provider}</strong>
-          <span class="mono clip">{s.model}</span>
+          <strong>{p?.name || 'Removed provider'}</strong>
+          <span class="mono clip">{author.model}</span>
+          {turn.direct && <span class="small muted">Direct reply</span>}
         </div>
         {(turn.thinkingMs != null || !!u.reasoning) && (
           <details class="thinking">
@@ -384,14 +393,14 @@ function Composer({ s }: { s: Session }) {
   const linked = useRef<HTMLInputElement>(null)
   const [dismissed, hideList] = useState(false)
   const [pick, setPick] = useState(0)
-  const locked = !!s.turns.length
+  const locked = s.turns.some((t) => !t.direct)
   const toolsOk = locked || supportsTools(s)
   const toolsOn = toolsOk && !!s.assist
   const local = evidence.get(s.id)
   const [inserting, insert] = useState(false)
   const [agentQuery, filter] = useState('')
   const prefix = s.draft.match(/^@([A-Za-z0-9_-]+)\/(\S+)\s/)
-  const directed = prefix && available({ provider: prefix[1].toLowerCase(), model: prefix[2] })
+  const directed = prefix && available({ provider: routeId(prefix[1]), model: prefix[2] })
   const suggest = inserting || (!dismissed && s.draft.startsWith('@') && !directed)
   const query = inserting ? agentQuery : s.draft.slice(1).trim()
   const matches = suggest ? routes(query) : []
@@ -575,10 +584,44 @@ function Composer({ s }: { s: Session }) {
           </IconButton>
         </div>
       )}
+      {economy(s) && (
+        <button
+          type="button"
+          class="agent-hint"
+          title="Change the economy setting for this session"
+          onClick={() => modal({ kind: 'rename', id: s.id })}
+        >
+          Economy ·{' '}
+          {directed && directReply(s)
+            ? '384 subagent tokens'
+            : '1,024 tokens per reply · 3 parent calls · 1 subagent'}
+        </button>
+      )}
       {directed && (
         <div class="agent-hint">
           <UsersRound />
-          Subagent · Review the task before it’s sent
+          <span class="grow">
+            {directReply(s)
+              ? 'Only the subagent receives this task'
+              : 'The parent reviews the subagent’s answer'}
+          </span>
+          <div class="segmented" aria-label="Reply mode">
+            {([true, false] as const).map((direct) => (
+              <button
+                type="button"
+                key={String(direct)}
+                class={directReply(s) === direct ? 'on' : ''}
+                aria-pressed={directReply(s) === direct}
+                onClick={() => {
+                  s.directReply = direct
+                  draw(true)
+                  input.current?.focus()
+                }}
+              >
+                {direct ? 'Direct · 1 call' : 'Review · 2+'}
+              </button>
+            ))}
+          </div>
         </div>
       )}
       <textarea
@@ -652,7 +695,7 @@ function Composer({ s }: { s: Session }) {
         <button
           class="model-picker"
           aria-label="Choose model"
-          title={(p?.name || s.provider) + ' · ' + s.model}
+          title={(p?.name || 'Removed provider') + ' · ' + s.model}
           onClick={() => modal({ kind: 'model', id: s.id })}
         >
           <i class={p?.configured ? 'dot ok' : 'dot'} />

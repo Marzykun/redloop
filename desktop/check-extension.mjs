@@ -26,7 +26,7 @@ const extension = join(root, 'extension')
 let context
 try {
   await mkdir(extension)
-  for (const name of Object.values(manifest.icons))
+  for (const name of [...Object.values(manifest.icons), manifest.options_page, 'setup.js'])
     await copyFile(join(source, name), join(extension, name))
   const script = await readFile(join(source, 'worker.js'), 'utf8')
   await writeFile(
@@ -47,6 +47,7 @@ try {
   context = await chromium.launchPersistentContext(join(root, 'profile'), {
     channel: 'chromium',
     headless: true,
+    ignoreDefaultArgs: ['--disable-extensions'],
     args: [
       '--disable-extensions-except=' + extension,
       '--load-extension=' + extension,

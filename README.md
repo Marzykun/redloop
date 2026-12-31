@@ -6,13 +6,13 @@ A lightweight Rust desktop app and CLI for AI-assisted security reviews and rese
 
 [Build on Windows](#build-the-windows-app) · [Terminal client](#terminal-quick-start) · [Research notes](desktop/RESEARCH.md) · [MIT license](LICENSE)
 
-The screenshots use the production interface with simulated sessions, catalogs and token counts. They illustrate the controls without publishing account data or implying a benchmark.
+The screenshots use the production interface with simulated sessions, catalogs, rates and token counts. They illustrate the controls without publishing account data or implying a benchmark.
 
 ## Desktop quick start
 
 Build the app using the [Windows instructions](#build-the-windows-app). Open **Redloop** from the Start menu after installing, or extract the complete `build\Redloop-Windows-x64.zip` and launch `Redloop.exe`. Keep the loader, browser helper and extension folder with the executable. The app uses the [Microsoft WebView2 Runtime](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution). Node and Rust are build dependencies only.
 
-**You can use all nine local tools without a provider key.** For chat, add a key in Windows **Edit environment variables for your account**. Keep it out of the source tree and chat history.
+**You can use all nine local tools without a provider key.** For chat, [connect a custom endpoint](#connect-a-custom-provider) or set a built-in key in Windows **Edit environment variables for your account**. Keep keys out of the source tree and chat history.
 
 | Provider | Windows user variable |
 | --- | --- |
@@ -33,6 +33,16 @@ Redloop reads the configured provider’s `/models` endpoint on demand. Search a
 | --- | --- |
 | [![Provider picker, favorites and expanded model list](docs/screenshots/models.png)](docs/screenshots/models.png) | [![Per-model switches and favorite controls](docs/screenshots/settings.png)](docs/screenshots/settings.png) |
 
+### Connect a custom provider
+
+Open **Settings → Add provider**. Give the provider a short name such as `LocalLab`, enter its OpenAI-compatible API root (including any version path), its exact default model ID and its own Bearer key. Use HTTPS for a hosted service. A local server such as `http://localhost:11434/v1` can run without a key. HTTP is limited to loopback. Use a server you trust with the data you send.
+
+Saving requests `GET /models`. Chat uses `POST /chat/completions`. Redloop keeps the default model available even when discovery fails. Use the provider’s settings to add unlisted model IDs, change the key or remove the provider. The same models work in **Choose model**, favorites, cache tests and explicit `@LocalLab/model-id` assignments.
+
+The desktop stores custom entries separately in `%LOCALAPPDATA%\Redloop\Providers\workspace.bin` using Windows DPAPI. Saved provider metadata returned to the UI excludes credentials. Redirects are disabled. Changing the API root requires a new provider so old conversations cannot silently move to a different server. Removal deletes the local entry and key. It does not revoke the key at the provider or erase saved chats. The CLI has [separate endpoint settings](#build-and-verify).
+
+[View the custom provider form](docs/screenshots/custom-provider.png)
+
 ### Ask another model
 
 Start the message with `@`, type a provider or a model name, and choose with the arrow keys and Enter. For instance, type `@MartLLM deepseek`, select an enabled model, then type the task. Redloop inserts the exact `@Provider/model-id` route, including any slashes in the model ID. The @ button can also add a destination to an existing draft.
@@ -40,21 +50,46 @@ Start the message with `@`, type a provider or a model name, and choose with the
 With **Tools** on, models that support function calling can look up enabled provider and model IDs, request an independent review, or ask to inspect local data or a linked tab. You can ask for a subagent in plain language. The explicit @ route also works with text-only models. The desktop app has no general shell tool.
 
 - Review the destination, model and full task before allowing a subagent. Only the assigned task goes to the worker. The session transcript, brief, linked file and parent credentials are excluded. An assigned task can still contain sensitive text, so read it before approving.
-- The worker has no tools or further delegation. Redloop sends its answer back to the parent model. Both providers may charge. Denying an explicit @ request stops it before either model is contacted.
-- A turn allows up to three approved workers, with one request each and up to 2,048 output tokens requested per worker. Redloop never switches to a different model on failure.
+- The worker has no tools or further delegation. **Review** passes its answer back to the parent. Both providers may charge. **Direct** sends one worker request and shows the result locally. That exchange stays out of the parent’s future prompts. A regular tab still saves the exchange locally.
+- Denying an explicit @ request stops it before either model is contacted. When a model proposes delegation, the parent request that produced the proposal has already run.
+- A standard turn allows up to three approved workers, with one request each and up to 2,048 output tokens requested per worker. Redloop never switches to a different model on failure.
 
 [![Type @ and filter by provider or model](docs/screenshots/subagents.png)](docs/screenshots/subagents.png)
+
+### Control API costs
+
+- Choose **Direct · 1 call** on a standalone @ task to skip parent review. Set the preferred mode in **Settings → API costs**. Parent review remains the default.
+- **Economy mode** requests a maximum of 1,024 output tokens per parent call, three parent calls and one worker call of up to 384 output tokens per turn. New Economy chats start with Tools off. Switch on what you need before the first parent message, or use @ without tools. **F2 → Request limits** overrides the mode for a session. Standard mode allows up to 16 parent calls and leaves the parent output limit to the provider. These limits do not cap input tokens, guarantee a dollar amount or apply to separate cache tests.
+- Under **Settings → Model providers**, press **$** beside a model to set USD rates per million uncached input, cached input and output tokens. Estimates appear under replies, in the session meter and on the usage page. Unpriced or incomplete usage stays unknown. New requests remember their rates. Previously unpriced requests use the rates currently entered. The estimate excludes credits, subscriptions, cache writes and any separate service charges.
+- Keep related prompts together, reuse a stable brief and avoid sending large files for small questions. Local inspection and linked file excerpts can keep unrelated content out of the prompt. There is no paid retry or automatic cache warming.
+
+[View cost controls](docs/screenshots/costs.png) · [View a direct assignment](docs/screenshots/direct.png) · [OpenAI cost optimization guide](https://developers.openai.com/api/docs/guides/cost-optimization/)
 
 ### Chrome and Edge
 
 1. Open **Extensions** and enable the browser connection. This registers the bundled native messaging helper for the current Windows account.
 2. Copy the folder shown there. Open `chrome://extensions` or `edge://extensions`, enable **Developer mode**, then use **Load unpacked** and select the copied folder.
-3. Click **Redloop Tab Link** on the page you want to share. Keep Redloop running. Try **Preview locally** or ask a model with Tools enabled to summarize the headings.
+3. Click **Redloop Tab Link** on the page you want to share, or press **Alt+Shift+L** if assigned. Keep Redloop running. Try **Preview locally** or ask a model with Tools enabled to summarize the headings.
 4. Approve the exact excerpt before sharing. Click the extension again, navigate away, close the tab or turn off the connection to disconnect.
 
 The extension reads one selected HTTP(S) tab. It can return visible page text, headings and a literal match. It skips forms and editable fields. Page text can still contain private information or misleading instructions. It has no model commands for navigation, form entry, script execution or cookie access. The local transport uses a Windows named pipe. There is no listening web server.
 
 [View the Extensions panel](docs/screenshots/extensions.png) · [View a new session](docs/screenshots/home.png)
+
+#### Optional separate Redloop Browser
+
+To keep research separate from your regular profile, install Redloop with `-Install` and close the app. Run the following commands from the repository root. The installer copies an existing Windows x64 [Chrome for Testing](https://developer.chrome.com/blog/chrome-for-testing/) download. The optional runtime is separate from the app ZIP. Use a trusted copy, refresh it manually and use this browser for non-sensitive research.
+
+~~~powershell
+# Only if Playwright's Chrome for Testing is missing
+node desktop/node_modules/playwright-core/cli.js install chromium --no-shell
+$chrome = node -p "require('./desktop/node_modules/playwright-core').chromium.executablePath()"
+.\desktop\install-browser.ps1 -ChromePath $chrome
+~~~
+
+Open **Redloop**, then **Redloop Browser** from Start or the app’s **Extensions** panel. The launcher uses its own profile in `%LOCALAPPDATA%\Redloop\ResearchProfile`. Its setup page checks the app connection without sharing a page. Use the extension on one HTTP(S) page at a time. The separate launcher does not change Edge settings. For a regular Edge profile, follow [Microsoft’s manual sideloading instructions](https://learn.microsoft.com/en-us/microsoft-edge/extensions/getting-started/extension-sideloading) with the extension folder shown in Redloop.
+
+To verify an installed setup, disconnect any linked page and keep the desktop app open, then run `node desktop/check-installed-extension.mjs`. It loads the shipping extension in a disposable profile, checks native messaging and performs a synthetic handshake without reading web content. To remove the optional browser, close it, remove its Start shortcut and the installed `browser` directory. Keep the profile if it contains data you want. Disabling the connection in Extensions also removes the native registration for Edge and Chrome.
 
 ### Local security tools
 
@@ -118,7 +153,14 @@ npm --prefix desktop run test:extension
 npm --prefix desktop run screenshots
 ~~~
 
-The screenshot generator writes eight PNGs to `docs/screenshots`. It uses simulated accounts and blocks outgoing HTTP requests.
+The screenshot generator writes eleven PNGs to `docs/screenshots`. It uses simulated accounts and blocks outgoing HTTP requests.
+
+**Optional live delegation check** costs credit. After building the desktop app, use the following commands only if you intend to authorize one synthetic worker request and one parent request. The check compares a worker-generated code with the parent’s reply. It loads no saved sessions or browser data. The ordinary test suite uses local fixtures.
+
+~~~powershell
+$env:Path = "$PWD\build\Redloop;$env:Path"
+cargo run --locked --features desktop --example check_delegation -- --paid sable martllm
+~~~
 
 ## Terminal quick start
 

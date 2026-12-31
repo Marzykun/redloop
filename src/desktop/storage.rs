@@ -109,7 +109,19 @@ pub fn save(dir: &Path, state: &serde_json::Value) -> Result<()> {
                 .into(),
         );
     }
-    let protected = transform(data.as_bytes(), true)?;
+    write_protected(dir, data.as_bytes())
+}
+
+// Only native provider credentials go through this path. Normal workspace
+// writes always pass the key check above, including private browser state.
+pub(super) fn save_providers(dir: &Path, data: &[u8]) -> Result<()> {
+    let vault = dir.join("Providers");
+    fs::create_dir_all(&vault).map_err(|_| "Cannot create the provider vault.")?;
+    write_protected(&vault, data)
+}
+
+fn write_protected(dir: &Path, data: &[u8]) -> Result<()> {
+    let protected = transform(data, true)?;
     let tmp = dir.join(format!("pending-{}.bin", std::process::id()));
     let target = dir.join("workspace.bin");
     fs::write(&tmp, protected).map_err(|_| "Couldn't save changes to the local workspace.")?;

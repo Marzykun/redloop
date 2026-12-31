@@ -1,6 +1,6 @@
-import { ChevronRight, RefreshCcw, Trash2 } from 'lucide-preact'
+import { ChevronRight, Plus, RefreshCcw, Trash2 } from 'lucide-preact'
 import { ProviderSettings } from './models'
-import { active, draw, modal, post, running, settings } from './store'
+import { active, draw, editProvider, modal, post, running, settings, ui } from './store'
 import { Options, Switch } from './common'
 
 const shortcuts = [
@@ -21,10 +21,13 @@ export function Settings() {
     <div class="page-body">
       <div class="page-heading">
         <h1>Settings</h1>
-        <span class="small muted mono">Redloop 0.3</span>
+        <span class="small muted mono">Redloop 0.4</span>
       </div>
       <div class="line-row section-top">
         <h2 class="grow">Model providers</h2>
+        <button class="btn" onClick={() => editProvider('add')} disabled={!!ui.vaultError}>
+          <Plus /> Add provider
+        </button>
         <button class="btn" onClick={() => post('refresh')}>
           <RefreshCcw />
           Refresh keys
@@ -34,10 +37,56 @@ export function Settings() {
         Expand a provider to load its models. Enabled models appear in Choose model and the @ menu. With
         Tools on, the session model can request enabled model IDs.
       </p>
+      {ui.vaultError && (
+        <p class="error" role="alert">
+          {ui.vaultError}
+        </p>
+      )}
       <ProviderSettings />
       <button class="inline" onClick={() => modal({ kind: 'model', id: active().id })}>
         Choose provider and model <ChevronRight />
       </button>
+      <h2 class="section-top">API costs</h2>
+      <div class="settings-list">
+        <div class="setting-row">
+          <div class="grow">
+            <strong>Economy mode</strong>
+            <p>
+              Up to 3 parent requests of 1,024 output tokens each and 1 subagent of 384 tokens per turn.
+              New chats start with Tools off. Press F2 to override request limits.
+            </p>
+          </div>
+          <Switch
+            label="Economy mode"
+            value={settings.economy}
+            onChange={(v) => {
+              settings.economy = v
+              draw(true)
+            }}
+          />
+        </div>
+        <div class="setting-row">
+          <div class="grow">
+            <strong>Direct replies for @mentions</strong>
+            <p>
+              Send a standalone task to one model. Skip parent review and keep the exchange out of future
+              prompts. You can switch back before sending.
+            </p>
+          </div>
+          <Switch
+            label="Direct replies for @mentions"
+            value={settings.directReplies}
+            onChange={(v) => {
+              settings.directReplies = v
+              draw(true)
+            }}
+          />
+        </div>
+      </div>
+      <p class="intro cost-note">
+        Set token rates with the $ button beside a model above. Estimates use reported tokens and exclude
+        fees or credits. For plain chat, leave Tools and Research off to send fewer instructions.
+      </p>
       <h2 class="section-top">Preferences</h2>
       <div class="settings-list">
         <div class="setting-row">

@@ -88,12 +88,37 @@ fn registered(key: &[u16]) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-fn register(on: bool) -> Result<()> {
+fn research_binary() -> Result<PathBuf> {
+    Ok(directory()?.join(r"browser\chrome-win64\chrome.exe"))
+}
+
+pub fn open_research_browser() -> Result<()> {
+    let binary = research_binary()?;
+    let extension = directory()?.join("extension");
+    if !binary.is_file() || !extension.join("setup.html").is_file() {
+        return Err("Install the optional Redloop Browser first.".into());
+    }
+    let profile = storage::folder()?.join("ResearchProfile");
+    std::process::Command::new(binary)
+        .arg(format!("--user-data-dir={}", profile.display()))
+        .arg(format!("--load-extension={}", extension.display()))
+        .args([
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--new-window",
+        ])
+        .arg(format!("{EXT}setup.html"))
+        .spawn()
+        .map_err(|_| "Could not open Redloop Browser.")?;
+    Ok(())
+}
+
+pub fn configure_browser(on: bool) -> Result<()> {
     let file = manifest()?;
     let host = directory()?.join("redloop-browser.exe");
     let keys = ROOTS.map(|root| wide(format!(r"{root}\{HOST}")));
     if on {
-        if !host.is_file() {
+        if !host.is_file() || !directory()?.join("extension/manifest.json").is_file() {
             return Err(
                 "The browser helper is missing. Install the complete Redloop package.".into(),
             );
@@ -212,7 +237,8 @@ impl Browser {
         let state = self.state.lock().unwrap();
         let dir = directory().ok().map(|p| p.join("extension"));
         json!({"type":"browser","enabled":state.task.as_ref().is_some_and(|t|!t.is_finished()),
-            "connected":state.link.is_some(),"origin":state.origin,"directory":dir})
+            "connected":state.link.is_some(),"origin":state.origin,"directory":dir,
+            "researchBrowser":research_binary().is_ok_and(|p| p.is_file())})
     }
 
     pub fn setup(&self, on: bool, notify: Notify) -> Result<()> {
@@ -225,7 +251,7 @@ impl Browser {
         state.generation += 1;
         let generation = state.generation;
         if !on {
-            return register(false);
+            return configure_browser(false);
         }
         let mut random = [0; 24];
         getrandom::fill(&mut random).map_err(|_| "Cannot initialize a local link.")?;
@@ -235,9 +261,9 @@ impl Browser {
             .reject_remote_clients(true)
             .create(&name)
             .map_err(|_| "Cannot create the local named pipe.")?;
-        register(true)?;
+        configure_browser(true)?;
         if let Err(error) = storage::save(&vault()?, &json!({"pipe":name})) {
-            let _ = register(false);
+            let _ = configure_browser(false);
             return Err(error);
         }
         let broker = self.clone();
@@ -278,6 +304,12 @@ impl Browser {
         let hello = timeout(Duration::from_secs(5), recv(pipe))
             .await
             .map_err(|_| MISSING)??;
+        if hello == json!({"type":"ping"}) {
+            // Let the native relay consume the frame before disconnecting.
+            send(pipe, json!({"type":"pong"})).await?;
+            let _ = timeout(Duration::from_secs(2), recv(pipe)).await;
+            return Ok(());
+        }
         let origin = hello["origin"]
             .as_str()
             .and_then(|v| reqwest::Url::parse(v).ok())

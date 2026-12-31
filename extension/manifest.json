@@ -1,7 +1,13 @@
 {
   "manifest_version": 3,
   "name": "Redloop Tab Link",
-  "version": "0.3.0",
+  "version": "0.4.0",
+  "options_page": "setup.html",
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {"default": "Alt+Shift+L"}
+    }
+  },
   "description": "Connect one selected tab to Redloop for review. Click again to disconnect.",
   "permissions": [
     "activeTab",

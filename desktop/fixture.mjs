@@ -61,6 +61,33 @@ export async function testWindow({ width = 1280, height = 800, initial = null } 
     window.ipc = {
       postMessage(raw) {
         const msg = JSON.parse(raw)
+        if (msg.op === 'providerChange') {
+          const { action, id, name, base, model, key } = msg.change
+          const target = id || 'custom-demo'
+          if (action === 'add') {
+            if (profiles.some((p) => p.name.toLowerCase() === name.toLowerCase())) {
+              emit({ type: 'providerChanged', error: 'That provider name is already in use.' })
+              return
+            }
+            profiles.push({
+              id: target,
+              name,
+              base,
+              model,
+              custom: true,
+              configured: true,
+              keyless: !key,
+            })
+            extra[target] = ['remote-listed']
+          } else if (action === 'rotate') profiles.find((p) => p.id === id).keyless = !key
+          else
+            profiles.splice(
+              profiles.findIndex((p) => p.id === id),
+              1,
+            )
+          emit({ type: 'providerChanged', id: target, profiles: structuredClone(profiles) })
+          return
+        }
         window.requests.push(msg)
         if (msg.op === 'boot') {
           emit({ type: 'boot', profiles, state: initial })
@@ -68,7 +95,7 @@ export async function testWindow({ width = 1280, height = 800, initial = null } 
         }
         if (msg.op === 'catalog') {
           const p = profiles.find((p) => p.id === msg.id)
-          const models = [p.model, ...extra[p.id]].map((id, k) => ({
+          const models = (p.custom ? extra[p.id] : [p.model, ...extra[p.id]]).map((id, k) => ({
             id,
             tools: id !== 'text-only',
             context: k < 2 ? 131072 : 65536,

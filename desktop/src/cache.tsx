@@ -190,10 +190,18 @@ export function Cache() {
       )
       .map((p) => ['provider-' + p.id, 'All chats · ' + p.name] as [string, string]),
     ...sessions.map(
-      (t) => [t.id, (t.title || 'New session') + ' · ' + profile(t.provider)?.name] as [string, string],
+      (t) =>
+        [
+          t.id,
+          (t.title || 'New session') + ' · ' + (profile(t.provider)?.name || 'Removed provider'),
+        ] as [string, string],
     ),
     ...db.probes.map(
-      (p) => [p.id, 'Test · ' + profile(p.provider)?.name + ' · ' + formatTime(p)] as [string, string],
+      (p) =>
+        [p.id, 'Test · ' + (profile(p.provider)?.name || 'Removed provider') + ' · ' + formatTime(p)] as [
+          string,
+          string,
+        ],
     ),
   ]
   return (

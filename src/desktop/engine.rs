@@ -19,6 +19,7 @@ use tokio::sync::mpsc;
 
 use super::storage;
 mod catalog;
+pub(super) mod providers;
 mod tools;
 use super::browser::Browser;
 use tools::Route;
@@ -67,7 +68,7 @@ const PROFILES: &[Profile] = &[
 ];
 
 pub fn profiles() -> Vec<Value> {
-    PROFILES.iter().map(|p|json!({"id":p.id,"name":p.label,"model":p.model,"base":p.root,"configured":storage::key(p.id).is_some()})).collect()
+    providers::public_profiles()
 }
 
 pub(super) fn mentions_key(value: &str) -> bool {
@@ -78,12 +79,44 @@ pub(super) fn mentions_key(value: &str) -> bool {
         .iter()
         .filter_map(|p| storage::key(p.id))
         .any(|key| value.contains(&key))
+        || providers::mentions_key(value)
 }
 
 #[derive(Deserialize)]
 struct Line {
     role: String,
     content: String,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Budget {
+    output: u32,
+    worker: u32,
+    rounds: usize,
+    workers: usize,
+}
+impl Default for Budget {
+    fn default() -> Self {
+        Self {
+            output: 0,
+            worker: 2048,
+            rounds: 16,
+            workers: 3,
+        }
+    }
+}
+impl Budget {
+    fn validate(self) -> Result<()> {
+        if self.output > 131072
+            || !(32..=2048).contains(&self.worker)
+            || !(1..=16).contains(&self.rounds)
+            || self.workers > 3
+        {
+            return Err("Check the response, worker and request limits.".into());
+        }
+        Ok(())
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -100,6 +133,8 @@ pub struct Job {
     evidence: bool,
     routes: Vec<Route>,
     delegate: Option<Route>,
+    direct: bool,
+    budget: Budget,
     cache_key: String,
     brief: String,
     prompt: String,
@@ -180,27 +215,24 @@ impl Engine {
             out(json!({"type":"result","text":display(&text,"\0")}));
             return Ok(());
         }
-        let p = PROFILES
-            .iter()
-            .find(|p| p.id == job.provider)
-            .ok_or("Choose a provider first.")?;
-        let key = storage::key(p.id).ok_or_else(|| {
-            format!(
-                "Set {}_API_KEY in your Windows user variables, then refresh providers.",
-                p.id.to_ascii_uppercase()
-            )
-        })?;
+        let p = providers::resolve(&job.provider)?;
+        let key = if job.direct && job.kind == "chat" {
+            providers::KEYLESS
+        } else {
+            p.key()?
+        };
         let model = if job.model.trim().is_empty() {
-            p.model
+            &p.model
         } else {
             job.model.trim()
         };
-        if model.len() > 200 || model.chars().any(char::is_control) || model.contains(&key) {
+        if model.len() > 200 || model.chars().any(char::is_control) || model.contains(key) {
             return Err("Invalid model ID.".into());
         }
         let api = Api {
-            root: p.root,
-            key: &key,
+            provider: &p.id,
+            root: &p.root,
+            key,
             model,
             http: &self.http,
             out: &out,
@@ -218,6 +250,10 @@ impl Engine {
         job: &Job,
         approvals: mpsc::Receiver<Decision>,
     ) -> Result<()> {
+        job.budget.validate()?;
+        if job.direct && job.delegate.is_none() {
+            return Err("Choose an exact subagent for a direct reply.".into());
+        }
         if job.prompt.trim().is_empty() || job.prompt.len() > 256 * 1024 || job.tab.is_empty() {
             return Err("Use a nonempty prompt up to 256 KiB.".into());
         }
@@ -238,7 +274,9 @@ impl Engine {
             }
         };
         if job.prompt.contains(api.key)
-            || job.prior.iter().any(|line| line.content.contains(api.key))
+            || job.prior.iter().any(|line| {
+                line.content.contains(api.key) || providers::mentions_key(&line.content)
+            })
         {
             return Err("Remove the active API key from the message.".into());
         }
@@ -304,14 +342,21 @@ impl Engine {
         } else {
             job.prompt.clone()
         };
+        if job.direct {
+            (api.out)(json!({"type":"delta","text":prompt}));
+            return Ok(());
+        }
         let prompt = if messages.len() == 1 {
             with_brief(&prompt)
         } else {
             prompt
         };
         messages.push(json!({"role":"user","content":prompt}));
-        for round in 1..=16 {
+        for round in 1..=job.budget.rounds {
             let mut req = json!({"model":api.model,"stream":job.stream,"messages":messages});
+            if job.budget.output > 0 {
+                req["max_tokens"] = json!(job.budget.output);
+            }
             if job.stream {
                 req["stream_options"] = json!({"include_usage":true});
             }
@@ -358,8 +403,11 @@ impl Engine {
             if tools.is_empty() {
                 return Err("Tool access is disabled in this session. No tool ran.".into());
             }
-            if round == 16 {
-                return Err("Stopped at the 16-request limit for this turn.".into());
+            if round == job.budget.rounds {
+                return Err(format!(
+                    "Stopped at the limit of {} parent requests for this turn.",
+                    job.budget.rounds
+                ));
             }
             for call in calls {
                 let f = &call["function"];
@@ -382,6 +430,7 @@ impl Engine {
 }
 
 struct Api<'a> {
+    provider: &'a str,
     root: &'a str,
     key: &'a str,
     model: &'a str,
@@ -406,8 +455,8 @@ impl Api<'_> {
         let request = self
             .http
             .post(format!("{}/chat/completions", self.root))
-            .bearer_auth(self.key)
             .json(body);
+        let request = providers::authorize(request, self.key);
         let ui = Ui::new(true);
         let reply = wire::receive(
             request,
@@ -429,7 +478,7 @@ impl Api<'_> {
                 1_500_000_000_000..=9_999_999_999_999 => Some(v),
                 _ => None,
             });
-        let provider = PROFILES.iter().find(|p| p.root == self.root).map(|p| p.id);
+        let provider = self.provider;
         out(json!({"type":"usage","usage":{
             "input":u.input,"cached":u.cached,
             "output":reply.usage["completion_tokens"].as_u64().or_else(||reply.usage["output_tokens"].as_u64()),

@@ -103,6 +103,11 @@ const settings = {
   overrides: {},
   collapsed: false,
   favorites,
+  // Illustration only. These rates do not represent any provider's pricing.
+  prices: {
+    [provider + '/' + model]: { input: 1, cached: 0.25, output: 4 },
+    ['martllm/' + worker]: { input: 2, cached: 0.5, output: 8 },
+  },
   hidden: { martllm: [other, 'text-only'] },
   custom: {},
   catalogs: {
@@ -148,6 +153,20 @@ try {
   await page.locator('.catalog-settings .model-row').first().waitFor()
   await page.setViewportSize({ width: 1360, height: 1070 })
   await save('settings')
+  await click('MartLLM')
+  await click('Add provider')
+  await page.locator('input[name="providerName"]').fill('LocalLab')
+  await page.locator('input[name="base"]').fill('http://localhost:11434/v1')
+  await page.locator('input[name="model"]').fill('local/reviewer')
+  await save('custom-provider')
+  await page.keyboard.press('Escape')
+  await frame()
+  await page.setViewportSize({ width: 1360, height: 880 })
+  await page.getByRole('switch', { name: 'Economy mode' }).click()
+  await page.getByRole('switch', { name: 'Direct replies for @mentions' }).click()
+  await page.setViewportSize({ width: 1360, height: 900 })
+  await page.locator('.scroll-page').evaluate((el) => el.scrollTo(0, 0))
+  await save('costs')
   await click('Security tools')
   await page.locator('.tool-tile').first().waitFor()
   await page.setViewportSize({ width: 1360, height: 880 })
@@ -163,6 +182,7 @@ try {
       type: 'browser',
       enabled: true,
       connected: true,
+      researchBrowser: true,
       origin: 'https://www.first.org',
       directory: 'C:\\Redloop\\extension',
     }),
@@ -175,9 +195,14 @@ try {
   await page.locator('#draft').fill('@MartLLM deepseek')
   await page.locator('.agent-rows').waitFor()
   await save('subagents')
+  await page
+    .locator('#draft')
+    .fill('@MartLLM/' + worker + ' List three checks for a safe dependency update.')
+  await page.getByRole('button', { name: 'Direct · 1 call' }).waitFor()
+  await save('direct')
   assert.equal(await page.evaluate(() => window.requests.filter((item) => item.op === 'start').length), 0)
   assert.deepEqual(errors, [])
-  console.log('Captured eight views with synthetic data only.')
+  console.log('Captured eleven views with synthetic data only.')
 } finally {
   await browser.close()
 }

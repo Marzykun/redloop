@@ -1,6 +1,6 @@
 {
   "name": "redloop-desktop",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,8 +8,8 @@
     "test": "node tests.mjs",
     "test:extension":"node check-extension.mjs",
     "screenshots":"node screenshots.mjs",
-    "format": "prettier --write src/*.ts src/*.tsx src/*.css src/index.html *.mjs ../extension/worker.js",
-    "format:check": "prettier --check src/*.ts src/*.tsx src/*.css src/index.html *.mjs ../extension/worker.js"
+    "format": "prettier --write src/*.ts src/*.tsx src/*.css src/index.html *.mjs ../extension/*.js ../extension/setup.html",
+    "format:check": "prettier --check src/*.ts src/*.tsx src/*.css src/index.html *.mjs ../extension/*.js ../extension/setup.html"
   },
   "dependencies": {
     "@fontsource-variable/geist": "6.0.2",

@@ -11,8 +11,25 @@ import {
   inventory,
   readText,
 } from './src/inspect.ts'
-import { aggregate } from './src/metrics.ts'
+import { aggregate, estimate, dollars } from './src/metrics.ts'
 
+const rates = { 'provider/m': { input: 1, cached: 0.25, output: 4 } }
+const paid = { provider: 'provider', model: 'm', input: 1000000, cached: 500000, output: 100000 }
+assert.deepEqual(estimate([paid], rates), { total: 1.025, discount: 0.375 })
+assert.deepEqual(estimate([{ ...paid, prices: rates['provider/m'] }], {}), {
+  total: 1.025,
+  discount: 0.375,
+})
+assert.equal(estimate([paid, { ...paid, provider: 'unknown' }], rates), null)
+assert.equal(estimate([{ ...paid, cached: null }], rates), null)
+assert.equal(estimate([{ ...paid, cached: 1200000 }], rates), null)
+assert.equal(estimate([{ ...paid, output: null }], rates), null)
+assert.equal(
+  estimate([{ ...paid, cached: null }], { 'provider/m': { input: 0, cached: 0, output: 0 } }).total,
+  0,
+)
+assert.equal(dollars(0.000003), '<$0.00001')
+assert.equal(dollars(0), '$0.00')
 const token = 'fictional.test.token'
 const lines = [
   'Authorization: Bearer ' + token,

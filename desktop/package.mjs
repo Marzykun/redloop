@@ -44,6 +44,8 @@ await mkdir(extensions, { recursive: true })
 for (const file of [
   'manifest.json',
   'worker.js',
+  'setup.html',
+  'setup.js',
   'icon16.png',
   'icon32.png',
   'icon48.png',

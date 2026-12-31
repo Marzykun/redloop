@@ -1,10 +1,10 @@
 mod browser;
 mod engine;
-pub use browser::relay;
+pub use browser::{configure_browser, relay};
 mod storage;
 
 use crate::Result;
-use engine::{Decision, Emit, Engine, Job};
+pub use engine::{Decision, Emit, Engine, Job, profiles};
 use serde_json::{Value, json};
 use std::{
     borrow::Cow,
@@ -150,6 +150,11 @@ fn launch(check: bool) -> Result<()> {
         .build()
         .map_err(|_| "Cannot start workers.")?;
     let engine = Engine::new()?;
+    let vault_error = if check {
+        None
+    } else {
+        engine::providers::initialize(&dir).err()
+    };
     let events = EventLoopBuilder::<Action>::with_user_event().build();
     let proxy = events.create_proxy();
     let updates = proxy.clone();
@@ -312,7 +317,7 @@ fn launch(check: bool) -> Result<()> {
                         };
                         send(json!({
                             "type":"boot", "profiles":engine::profiles(), "state":state,
-                            "error":error, "check":check
+                            "error":error, "check":check, "providerError":vault_error
                         }));
                     }
                     "testError" if check => std::process::exit(3),
@@ -343,6 +348,13 @@ fn launch(check: bool) -> Result<()> {
                         }
                         send(status);
                     }
+                    "openResearchBrowser" if ready && !check => {
+                        if let Err(error) = browser::open_research_browser() {
+                            let mut status = engine.browser.status();
+                            status["error"] = json!(error);
+                            send(status);
+                        }
+                    }
                     "tabPreview" if ready && !check => {
                         let browser = engine.browser.clone();
                         let proxy = proxy.clone();
@@ -350,6 +362,21 @@ fn launch(check: bool) -> Result<()> {
                             let result = browser.read(&json!({"view":"text"})).await;
                             let _ = proxy.send_event(Action::Preview(result));
                         });
+                    }
+                    "providerChange" if ready && !check => {
+                        let result = if vault_error.is_some() {
+                            Err("Provider vault unavailable. Existing entries were preserved.".to_owned())
+                        } else if !jobs.is_empty() {
+                            Err("Wait for running requests to finish before changing providers.".to_owned())
+                        } else if msg["change"]["id"].as_str().is_some_and(|id| loading.contains(id)) {
+                            Err("Wait for this model list to finish loading.".to_owned())
+                        } else {
+                            engine::providers::change(&dir, msg["change"].take())
+                        };
+                        match result {
+                            Ok(id) => send(json!({"type":"providerChanged","id":id,"profiles":engine::profiles()})),
+                            Err(error) => send(json!({"type":"providerChanged","error":error})),
+                        }
                     }
                     "refresh" => send(json!({"type":"profiles","profiles":engine::profiles()})),
                     "catalog"

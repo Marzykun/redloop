@@ -3,7 +3,7 @@ import { IconButton, Switch } from './common'
 import { copy, draw, post, ui } from './store'
 
 export function Extensions() {
-  const { enabled, origin, connected, directory, error } = ui.browser
+  const { enabled, origin, connected, directory, error, researchBrowser } = ui.browser
   const state = connected ? 'Connected' : enabled ? 'Waiting for a tab' : 'Off'
   return (
     <div class="page-body extensions">
@@ -45,6 +45,14 @@ export function Extensions() {
             }}
           />
         </div>
+        {researchBrowser && (
+          <div class="tab-controls">
+            <button class="btn" disabled={!enabled} onClick={() => post('openResearchBrowser')}>
+              <Globe /> Open Redloop Browser
+            </button>
+            <span class="muted small">Separate profile · Tab Link included</span>
+          </div>
+        )}
         {error && (
           <p class="error" role="alert">
             {error}
@@ -101,7 +109,9 @@ export function Extensions() {
         <li>
           <span>{connected ? <Check /> : '2'}</span>
           <div>
-            <strong>Load the extension once</strong>
+            <strong>
+              {researchBrowser ? 'Optional setup for Edge or Chrome' : 'Load the extension once'}
+            </strong>
             <p>
               Visit <code>chrome://extensions</code> or <code>edge://extensions</code>. Turn on Developer
               mode, choose <b>Load unpacked</b> and select this folder.
@@ -126,7 +136,8 @@ export function Extensions() {
           <div>
             <strong>Click Redloop on the page you want to read</strong>
             <p>
-              Keep the app open. Click the extension again to disconnect, or navigate away from that page.
+              Keep Redloop open. Use the extension menu or <kbd>Alt+Shift+L</kbd> if assigned. Click again
+              or leave the page to disconnect.
             </p>
           </div>
         </li>

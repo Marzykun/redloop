@@ -1,5 +1,15 @@
 import { useEffect, useState } from 'preact/hooks'
-import { Check, ChevronDown, CloudOff, Plus, RefreshCw, Search, Settings2, Star } from 'lucide-preact'
+import {
+  Check,
+  ChevronDown,
+  CloudOff,
+  DollarSign,
+  Plus,
+  RefreshCw,
+  Search,
+  Settings2,
+  Star,
+} from 'lucide-preact'
 import {
   available,
   displayRoute,
@@ -18,6 +28,8 @@ import {
 } from './catalog'
 import {
   chooseModel,
+  editProvider,
+  priceKey,
   modal,
   notify,
   profile,
@@ -91,6 +103,15 @@ function ModelRow({
         </button>
       ) : (
         content
+      )}
+      {!session && (
+        <IconButton
+          label={'Set rates for ' + text}
+          active={!!settings.prices[priceKey(r)]}
+          onClick={() => modal({ kind: 'prices', route: r })}
+        >
+          <DollarSign />
+        </IconButton>
       )}
       <StarButton route={r} />
       {!session && (
@@ -230,7 +251,11 @@ function ProviderList({ session }: { session?: Session }) {
                       ? 'No key'
                       : catalog
                         ? visible.length + ' / ' + all.length + ' enabled'
-                        : 'Key detected'}
+                        : p.keyless
+                          ? 'Local · No key'
+                          : p.custom
+                            ? 'Key saved'
+                            : 'Key detected'}
                   </small>
                 )}
                 {busy ? <span class="spinner" /> : <ChevronDown />}
@@ -240,7 +265,26 @@ function ProviderList({ session }: { session?: Session }) {
                   {!session && (
                     <div class="catalog-info">
                       <span class="mono clip">{p.base}</span>
-                      <span class="mono">{p.id.toUpperCase()}_API_KEY</span>
+                      {p.custom ? (
+                        <span>{p.keyless ? 'Local · No key' : 'Windows protected'}</span>
+                      ) : (
+                        <span class="mono">{p.id.toUpperCase()}_API_KEY</span>
+                      )}
+                    </div>
+                  )}
+                  {!session && p.custom && (
+                    <div class="line-row provider-actions">
+                      <button class="inline" disabled={busy} onClick={() => editProvider('rotate', p.id)}>
+                        Update API key
+                      </button>
+                      <span class="spacer" />
+                      <button
+                        class="inline danger"
+                        disabled={busy}
+                        onClick={() => editProvider('remove', p.id)}
+                      >
+                        Remove provider
+                      </button>
                     </div>
                   )}
                   {!p.configured && (

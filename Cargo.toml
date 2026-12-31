@@ -1,6 +1,6 @@
 [package]
 name = "redloop"
-version = "0.3.0"
+version = "0.4.0"
 license = "MIT"
 repository = "https://github.com/Marzykun/redloop"
 edition = "2024"
@@ -21,6 +21,11 @@ required-features = ["desktop"]
 [[bin]]
 name = "redloop-desktop"
 path = "src/bin/desktop.rs"
+required-features = ["desktop"]
+
+[[example]]
+name = "check_delegation"
+path = "examples/check_delegation.rs"
 required-features = ["desktop"]
 
 [dependencies]
