@@ -86,6 +86,8 @@ pub(super) fn mentions_key(value: &str) -> bool {
 struct Line {
     role: String,
     content: String,
+    #[serde(default)]
+    review: Option<String>,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -134,6 +136,7 @@ pub struct Job {
     routes: Vec<Route>,
     delegate: Option<Route>,
     direct: bool,
+    mart_route: String,
     budget: Budget,
     cache_key: String,
     brief: String,
@@ -147,6 +150,7 @@ pub struct Job {
 #[derive(Clone)]
 struct Transcript {
     provider: String,
+    mart_route: String,
     model: String,
     research: bool,
     assist: bool,
@@ -215,6 +219,14 @@ impl Engine {
             out(json!({"type":"result","text":display(&text,"\0")}));
             return Ok(());
         }
+        if !job.mart_route.is_empty()
+            && (job.provider != "martllm"
+                || job.direct
+                || !valid_route(&job.mart_route)
+                || mentions_key(&job.mart_route))
+        {
+            return Err("Use a valid upstream route ID only with MartLLM.".into());
+        }
         let p = providers::resolve(&job.provider)?;
         let key = if job.direct && job.kind == "chat" {
             providers::KEYLESS
@@ -238,7 +250,7 @@ impl Engine {
             out: &out,
         };
         match job.kind.as_str() {
-            "probe" => api.probe(job.turns).await,
+            "probe" => api.probe(job.turns, job.stream, &job.mart_route).await,
             "chat" => self.chat(&api, &job, approvals).await,
             _ => Err("Unknown operation.".into()),
         }
@@ -275,7 +287,12 @@ impl Engine {
         };
         if job.prompt.contains(api.key)
             || job.prior.iter().any(|line| {
-                line.content.contains(api.key) || providers::mentions_key(&line.content)
+                line.content.contains(api.key)
+                    || providers::mentions_key(&line.content)
+                    || line
+                        .review
+                        .as_ref()
+                        .is_some_and(|text| text.contains(api.key) || mentions_key(text))
             })
         {
             return Err("Remove the active API key from the message.".into());
@@ -287,6 +304,7 @@ impl Engine {
             .get(&job.tab)
             .filter(|t| {
                 t.provider == job.provider
+                    && t.mart_route == job.mart_route
                     && t.model == api.model
                     && t.research == job.research
                     && t.assist == job.assist
@@ -295,6 +313,13 @@ impl Engine {
                     && t.last == job.parent
             })
             .cloned();
+        let mut prefix = if prior.is_some() {
+            Prefix::Continued
+        } else if job.prior.is_empty() {
+            Prefix::First
+        } else {
+            Prefix::Restored
+        };
         let mut messages = match prior {
             Some(t) => t.messages,
             None => {
@@ -310,10 +335,19 @@ impl Engine {
                     if !matches!(line.role.as_str(), "user" | "assistant") {
                         return Err("Invalid session history.".into());
                     }
+                    // The visible @mention was never part of the parent input.
+                    // Recreate the same approved review from already-visible data.
+                    let text = match &line.review {
+                        Some(review) if line.role == "user" => {
+                            tools::review_prompt(&line.content, review)
+                        }
+                        Some(_) => return Err("Invalid review history.".into()),
+                        None => line.content.clone(),
+                    };
                     let text = if v.len() == 1 && line.role == "user" {
-                        with_brief(&line.content)
+                        with_brief(&text)
                     } else {
-                        line.content.clone()
+                        text
                     };
                     v.push(json!({"role":line.role,"content":text}));
                 }
@@ -366,7 +400,9 @@ impl Engine {
             if !tools.is_empty() {
                 req["tools"] = json!(&tools);
             }
-            let reply = api.request(&req, false).await?;
+            api.apply_route(&mut req, &job.mart_route)?;
+            let reply = api.request(&req, false, prefix).await?;
+            prefix = Prefix::Continued;
             let calls = match &reply.message["tool_calls"] {
                 Value::Null => vec![],
                 Value::Array(c) if c.len() <= 16 => c.clone(),
@@ -389,6 +425,7 @@ impl Engine {
                     job.tab.clone(),
                     Transcript {
                         provider: job.provider.clone(),
+                        mart_route: job.mart_route.clone(),
                         model: api.model.to_string(),
                         research: job.research,
                         assist: job.assist,
@@ -429,6 +466,28 @@ impl Engine {
     }
 }
 
+fn valid_route(route: &str) -> bool {
+    route.len() <= 64
+        && route
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphanumeric)
+        && route
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+// Describes how the client constructed the prompt. It is intentionally
+// independent of server-reported hit counts, and never sent on the wire.
+#[derive(Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Prefix {
+    First,
+    Continued,
+    Restored,
+    Worker,
+}
+
 struct Api<'a> {
     provider: &'a str,
     root: &'a str,
@@ -439,7 +498,18 @@ struct Api<'a> {
 }
 
 impl Api<'_> {
-    async fn request(&self, body: &Value, probe: bool) -> Result<wire::Reply> {
+    fn apply_route(&self, body: &mut Value, route: &str) -> Result<()> {
+        if route.is_empty() {
+            return Ok(());
+        }
+        if self.provider != "martllm" || !valid_route(route) {
+            return Err("Unsupported upstream route.".into());
+        }
+        body["provider"] = json!({"only":[route],"allow_fallbacks":false});
+        Ok(())
+    }
+
+    async fn request(&self, body: &Value, probe: bool, prefix: Prefix) -> Result<wire::Reply> {
         let started = Instant::now();
         let out = self.out;
         out(json!({"type":"phase","phase":"waiting"}));
@@ -466,12 +536,13 @@ impl Api<'_> {
             if probe { None } else { Some(&mut forward) },
         )
         .await?;
-        let u = Usage::parse(&reply.usage);
+        let (u, field) = Usage::parse_with_source(&reply.usage);
         let reasoning = reply.usage["completion_tokens_details"]["reasoning_tokens"]
             .as_u64()
             .or_else(|| reply.usage["output_tokens_details"]["reasoning_tokens"].as_u64());
         let expiry = reply.usage["prompt_tokens_details"]["cache_expires_at"]
             .as_u64()
+            .or_else(|| reply.usage["input_tokens_details"]["cache_expires_at"].as_u64())
             .or_else(|| reply.usage["cache_expires_at"].as_u64())
             .and_then(|v| match v {
                 1_500_000_000..=9_999_999_999 => Some(v * 1000),
@@ -480,7 +551,7 @@ impl Api<'_> {
             });
         let provider = self.provider;
         out(json!({"type":"usage","usage":{
-            "input":u.input,"cached":u.cached,
+            "input":u.input,"cached":u.cached,"cacheField":field,"prefix":prefix,
             "output":reply.usage["completion_tokens"].as_u64().or_else(||reply.usage["output_tokens"].as_u64()),
             "reasoning":reasoning,"ms":started.elapsed().as_millis(),"firstMs":first_visible,
             "expiresAt":expiry,"provider":provider,"model":self.model
@@ -488,7 +559,7 @@ impl Api<'_> {
         Ok(reply)
     }
 
-    async fn probe(&self, turns: usize) -> Result<()> {
+    async fn probe(&self, turns: usize, stream: bool, route: &str) -> Result<()> {
         if !(2..=8).contains(&turns) {
             return Err("Choose 2 to 8 requests.".into());
         }
@@ -499,9 +570,18 @@ impl Api<'_> {
                 tokio::time::sleep(Duration::from_secs(3)).await;
             }
             messages.push(json!({"role":"user","content":prompt}));
-            let req =
-                json!({"model":self.model,"messages":messages,"stream":false,"max_tokens":128});
-            let reply = self.request(&req, true).await?;
+            let mut req =
+                json!({"model":self.model,"messages":messages,"stream":stream,"max_tokens":128});
+            if stream {
+                req["stream_options"] = json!({"include_usage":true});
+            }
+            self.apply_route(&mut req, route)?;
+            let prefix = if n == 0 {
+                Prefix::First
+            } else {
+                Prefix::Continued
+            };
+            let reply = self.request(&req, true, prefix).await?;
             if reply.probe_text.trim().is_empty()
                 || reply.message["tool_calls"]
                     .as_array()

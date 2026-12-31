@@ -24,7 +24,7 @@ const HELP: &str = "\
 redloop - OpenAI-compatible chat with optional MCP tools
 
 Usage: redloop [options] [--] [\"task\"]
-       redloop --cache-test [--cache-turns N]
+       redloop --cache-test [--cache-turns N] [--stream]
        redloop --lookup papers \"topic\"
        redloop --lookup advisory ID
        redloop --lookup find --evidence FILE \"phrase\"
@@ -133,8 +133,7 @@ fn options() -> Result<Option<Options>> {
             || opts.lookup.is_some()
             || opts.research
             || opts.evidence.is_some()
-            || opts.cache_key.is_some()
-            || opts.stream == Some(true))
+            || opts.cache_key.is_some())
     {
         return Err("--cache-test runs alone, without tasks or tools".into());
     }

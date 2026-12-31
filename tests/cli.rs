@@ -66,6 +66,11 @@ fn bounded_probe_ignores_local_servers() {
 }
 
 #[test]
+fn streaming_probe_collects_split_cache_usage() {
+    check("CLI.test_streamed_cache_probe");
+}
+
+#[test]
 fn multi_turn_probe_keeps_every_prefix_and_checks_limits() {
     check("CLI.test_multiturn");
 }

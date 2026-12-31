@@ -17,12 +17,34 @@ import {
   type Probe,
 } from './store'
 import { duration, num, Options, percent, wordCount } from './common'
-import { aggregate } from './metrics'
+import {
+  aggregate,
+  cacheCounter,
+  cacheExplanation,
+  cacheRead,
+  cacheSummary,
+  parentFollowups,
+  prefixLabel,
+} from './metrics'
+import { available } from './catalog'
 import { CacheNote, speed } from './usage'
 
-function UsageReport({ list, probe, followups }: { list: Usage[]; probe?: Probe; followups?: Usage[] }) {
+function UsageReport({
+  list,
+  probe,
+  followups,
+  martRoute,
+}: {
+  list: Usage[]
+  probe?: Probe
+  followups?: Usage[]
+  martRoute?: string
+}) {
   const total = aggregate(list)
-  const warm = aggregate(followups ?? list.slice(1))
+  const later = followups ?? list.slice(1)
+  const warm = aggregate(later)
+  const cache = cacheSummary(list)
+  const laterCache = cacheSummary(later)
   const [limit, setLimit] = useState(100)
   if (!list.length)
     return (
@@ -59,6 +81,20 @@ function UsageReport({ list, probe, followups }: { list: Usage[]; probe?: Probe;
         </div>
       </div>
       <CacheNote list={list} />
+      <section class={'cache-insight' + (cache.hits ? ' reads' : '')} aria-label="Cache diagnosis">
+        <div>
+          <strong>{cache.label}</strong>
+          {later.length > 0 && (
+            <span>
+              {laterCache.hits} of {later.length} follow-ups with confirmed reads
+            </span>
+          )}
+          {cache.read > 0 && total.cached == null && (
+            <span>{num(cache.read)} confirmed cached tokens</span>
+          )}
+        </div>
+        <p>{cacheExplanation(list, later, martRoute)}</p>
+      </section>
       <div class="line-row section-top">
         <h2>Requests</h2>
         <span class="muted grow">{num(list.length)}</span>
@@ -94,9 +130,12 @@ function UsageReport({ list, probe, followups }: { list: Usage[]; probe?: Probe;
                     </td>
                   )}
                   <td>{num(u.input)}</td>
-                  <td>{num(u.cached)}</td>
+                  <td title={cacheCounter(u)}>{num(cacheRead(u))}</td>
                   <td>
-                    <span class="bar-cell">
+                    <span
+                      class="bar-cell"
+                      title={[prefixLabel(u), cacheCounter(u)].filter(Boolean).join(' · ')}
+                    >
                       <span class="bar">
                         <i style={{ width: (pct ?? 0) + '%' }} />
                       </span>
@@ -108,13 +147,7 @@ function UsageReport({ list, probe, followups }: { list: Usage[]; probe?: Probe;
                   <td>{duration(u.ms)}</td>
                   {probe && (
                     <td>
-                      {u.correct === undefined ? (
-                        '—'
-                      ) : u.correct ? (
-                        <span class="good">Match</span>
-                      ) : (
-                        'Other'
-                      )}
+                      {u.correct == null ? '—' : u.correct ? <span class="good">Match</span> : 'Other'}
                     </td>
                   )}
                 </tr>
@@ -157,20 +190,24 @@ export function Cache() {
   )
   const inGroup = (r: Usage) => !group || r.provider === group
   const list = probe
-    ? probe.usage
+    ? probe.usage.map((u, index) => ({
+        ...u,
+        provider: probe.provider,
+        model: probe.model,
+        prefix: u.prefix ?? (index === 0 ? ('first' as const) : ('continued' as const)),
+      }))
     : perSession
         .flat()
         .filter(inGroup)
         .sort((a, b) => a.at - b.at)
   const followups = probe
     ? undefined
-    : perSession.flatMap((rows) =>
-        rows
-          .filter((r) => !r.agent)
-          .slice(1)
-          .filter(inGroup),
-      )
+    : perSession.flatMap((rows) => parentFollowups(rows).filter(inGroup))
   const selectedProvider = profile(ui.probeProvider)
+  const context = probe || s
+  const useSelected = !multiple && ui.probeProvider === context.provider && available(context)
+  const probeModel = useSelected ? context.model : modelFor(ui.probeProvider)
+  const testRoute = useSelected && context.provider === 'martllm' ? context.martRoute : undefined
   const formatTime = (p: Probe) =>
     p.source === 'cli'
       ? 'CLI · ' + p.turns + ' turns'
@@ -228,13 +265,29 @@ export function Cache() {
           {selected.model}
         </span>
       </div>
+      {probe && (
+        <p class="probe-caption">
+          Synthetic test · {profile(probe.provider)?.name || 'Removed provider'}
+          {probe.stream == null ? '' : probe.stream ? ' · Streaming' : ' · Non-streaming'}
+          {probe.martRoute ? ' · Route ' + probe.martRoute : ''}
+        </p>
+      )}
       {probe?.error && (
         <p class="error" role="alert">
           {probe.error}
         </p>
       )}
       {probe?.cancelled && <p class="small muted">Test stopped early.</p>}
-      <UsageReport list={list} probe={probe} followups={followups} key={selected.id} />
+      {!probe && !multiple && s.martRoute && (
+        <p class="probe-caption">Parent route · {s.martRoute} · Fallback off</p>
+      )}
+      <UsageReport
+        list={list}
+        probe={probe}
+        followups={followups}
+        martRoute={multiple ? undefined : context.martRoute}
+        key={selected.id}
+      />
       <div class="line-row section-top">
         <FlaskConical />
         <h2>Live cache test</h2>
@@ -271,12 +324,13 @@ export function Cache() {
         ) : (
           <button
             class="btn primary"
-            disabled={!selectedProvider?.configured || !modelFor(ui.probeProvider)}
+            disabled={!selectedProvider?.configured || !probeModel}
             onClick={() =>
               modal({
                 kind: 'probe',
                 provider: ui.probeProvider,
-                model: modelFor(ui.probeProvider),
+                model: probeModel,
+                martRoute: testRoute,
                 turns: ui.probeTurns,
               })
             }
@@ -304,7 +358,9 @@ export function Cache() {
       ) : (
         <p class="small muted mono clip">
           {selectedProvider?.configured
-            ? modelFor(ui.probeProvider) || 'Enable a model in Settings first.'
+            ? probeModel
+              ? probeModel + (testRoute ? ' · Route ' + testRoute : '')
+              : 'Enable a model in Settings first.'
             : 'No provider key detected. Refresh in Settings.'}
         </p>
       )}
@@ -321,6 +377,7 @@ export function Cache() {
             {db.probes.map((p) => (
               <button
                 key={p.id}
+                title={cacheSummary(p.usage).label}
                 class={p === probe ? 'on' : ''}
                 onClick={() => {
                   selectUsage(p.id)
@@ -332,9 +389,7 @@ export function Cache() {
                 <span class="mono">
                   {p.usage.length}/{p.turns}
                 </span>
-                <strong>
-                  {p.error ? 'Error' : p.cancelled ? 'Stopped' : percent(aggregate(p.usage).percent)}
-                </strong>
+                <strong>{p.error ? 'Error' : p.cancelled ? 'Stopped' : historyRate(p)}</strong>
               </button>
             ))}
           </div>
@@ -342,4 +397,10 @@ export function Cache() {
       )}
     </div>
   )
+}
+
+function historyRate(probe: Probe) {
+  const rate = aggregate(probe.usage).percent
+  const { hits } = cacheSummary(probe.usage)
+  return rate == null && hits ? wordCount(hits, 'hit') : percent(rate)
 }

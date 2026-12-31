@@ -79,7 +79,9 @@ impl<'a> Session<'a> {
         } else {
             ui.activity("Loading tools").wait(Tools::load()).await?
         };
-        let stream = !opts.probe && opts.stream.unwrap_or_else(ui::interactive);
+        let stream = opts
+            .stream
+            .unwrap_or_else(|| !opts.probe && ui::interactive());
         let mut definitions = tools.definitions();
         research.add_definitions(&mut definitions)?;
         let request = Request {

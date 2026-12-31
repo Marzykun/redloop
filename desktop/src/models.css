@@ -366,6 +366,42 @@
 .provider-dialog {
   max-width: min(94vw, 500px);
 }
+.cache-insight {
+  margin: 13px 0 20px;
+  padding: 13px 16px;
+  border-radius: 10px;
+  background: var(--side);
+  border: 1px solid var(--line);
+}
+.cache-insight > div {
+  display: flex;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  font-size: 12px;
+  color: var(--muted);
+}
+.cache-insight strong {
+  color: var(--text);
+  font-weight: 560;
+  font-size: 13px;
+}
+.cache-insight.reads strong {
+  color: var(--good);
+}
+.cache-insight p,
+.probe-caption {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.55;
+  margin: 5px 0 0;
+}
+.probe-caption {
+  margin: -4px 0 13px;
+}
+.turn-detail {
+  overflow-wrap: anywhere;
+}
 .provider-actions {
   margin: 6px 0 13px;
 }

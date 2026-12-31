@@ -303,6 +303,30 @@ class CLI(unittest.TestCase):
         self.cli("--cache-test", "--context", "notes", success=False)
         self.assertEqual(len(self.server.requests), 2)
 
+    def test_streamed_cache_probe(self):
+        self.server.responses = []
+        for word, count in [("blue", 0), ("green", 1408)]:
+            stream = frame({"choices": [], "usage": {"prompt_tokens": 1550,
+                           "prompt_tokens_details": {"cached_tokens": count}}})
+            stream += event({"content": word}) + event({}, "stop")
+            stream += frame({"choices": [], "usage": {"completion_tokens": 2,
+                            "prompt_tokens_details": {"cached_tokens": None}}}) + DONE
+            self.server.responses.append((200, stream))
+        p = self.cli("--cache-test", "--stream", "--cache-turns", "2", stdin="private\n")
+        self.assertEqual(p.stdout, "")
+        self.assertEqual(p.stderr.count("expected word=true"), 2)
+        self.assertIn("cache reads: hits=1, misses=1, unknown=0", p.stderr)
+        self.assertIn("cached tokens=1408, hit ratio=90.84%, output tokens=2", p.stderr)
+        self.assertEqual(p.stderr.count("cache counter=prompt_tokens_details.cached_tokens"), 2)
+        first, other = [json.loads(data) for data, _ in self.server.requests]
+        for request in [first, other]:
+            self.assertTrue(request["stream"])
+            self.assertTrue(request["stream_options"]["include_usage"])
+            self.assertEqual(request["max_tokens"], 128)
+            self.assertNotIn("private", str(request))
+            self.assertNotIn("tools", request)
+        self.assertEqual(first["messages"], other["messages"][:2])
+
     def test_multiturn(self):
         for invalid in ("0", "-1", "1", "9", "2.5", "unlimited"):
             self.cli("--cache-test", "--cache-turns", invalid, success=False)

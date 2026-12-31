@@ -11,7 +11,15 @@ import {
   inventory,
   readText,
 } from './src/inspect.ts'
-import { aggregate, estimate, dollars } from './src/metrics.ts'
+import {
+  aggregate,
+  estimate,
+  dollars,
+  cacheSummary,
+  cacheCounter,
+  cacheExplanation,
+  parentFollowups,
+} from './src/metrics.ts'
 
 const rates = { 'provider/m': { input: 1, cached: 0.25, output: 4 } }
 const paid = { provider: 'provider', model: 'm', input: 1000000, cached: 500000, output: 100000 }
@@ -30,6 +38,43 @@ assert.equal(
 )
 assert.equal(dollars(0.000003), '<$0.00001')
 assert.equal(dollars(0), '$0.00')
+const first = { input: 500, cached: 0, prefix: 'first', provider: 'martllm', ms: 250 }
+const continued = { ...first, input: 600, cached: 450, prefix: 'continued' }
+const missing = { ...continued, cached: null }
+const worker = { ...first, agent: true, prefix: 'worker' }
+const mixed = [first, continued, missing]
+assert.deepEqual(cacheSummary(mixed), {
+  hits: 1,
+  misses: 1,
+  unknown: 1,
+  read: 450,
+  conflicts: 0,
+  label: '1 hit · 1 miss · 1 unknown',
+})
+assert.equal(aggregate(mixed).percent, null)
+assert.equal(aggregate([first, continued]).percent, (450 / 1100) * 100)
+assert.match(cacheExplanation(mixed, [continued, missing]), /unknown/)
+assert.match(cacheExplanation([worker], []), /Subagents/)
+assert.match(cacheExplanation([first], []), /No follow-up/)
+const miss = { ...continued, cached: 0 }
+assert.match(cacheExplanation([first, miss], [miss]), /F2/)
+assert.doesNotMatch(cacheExplanation([first, miss], [miss], 'chosen-route'), /Automatic/)
+assert.deepEqual(parentFollowups([worker, first, continued, first, worker, missing]), [
+  continued,
+  missing,
+])
+const legacy = { input: 100, cached: 5 }
+assert.deepEqual(parentFollowups([legacy, worker, legacy]), [legacy])
+for (const bad of [
+  { ...first, cached: 501 },
+  { ...first, cached: -1 },
+  { ...first, cacheField: 'inconsistent' },
+]) {
+  assert.equal(aggregate([bad]).percent, null)
+  assert.equal(cacheSummary([bad]).unknown, 1)
+  assert.equal(cacheSummary([bad]).hits, 0)
+  assert.equal(cacheCounter(bad), 'Conflicting token counts')
+}
 const token = 'fictional.test.token'
 const lines = [
   'Authorization: Bearer ' + token,

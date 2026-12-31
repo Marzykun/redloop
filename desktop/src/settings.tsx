@@ -21,7 +21,7 @@ export function Settings() {
     <div class="page-body">
       <div class="page-heading">
         <h1>Settings</h1>
-        <span class="small muted mono">Redloop 0.4</span>
+        <span class="small muted mono">Redloop 0.4.1</span>
       </div>
       <div class="line-row section-top">
         <h2 class="grow">Model providers</h2>

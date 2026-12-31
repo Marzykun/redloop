@@ -1828,6 +1828,21 @@ dialog::backdrop {
 .dialog-body .inline {
   font-size: 12px;
 }
+.session-options {
+  max-width: min(calc(100% - 30px), 540px);
+}
+.session-options .dialog-body {
+  padding-bottom: 0;
+  scroll-padding-bottom: 84px;
+}
+.session-options form > .actions {
+  position: sticky;
+  z-index: 1;
+  bottom: 0;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+  padding: 13px 0 17px;
+}
 .session-info {
   display: flex;
   flex-direction: column;
@@ -1840,6 +1855,7 @@ dialog::backdrop {
 }
 .session-info code {
   user-select: text;
+  overflow-wrap: anywhere;
 }
 .session-info strong {
   color: var(--body);

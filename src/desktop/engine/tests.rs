@@ -181,10 +181,11 @@ async fn invalid_inputs_rejected_before_request() {
     job.prior.push(Line {
         role: "system".into(),
         content: "fake".into(),
+        review: None,
     });
     assert!(engine.chat(&api, &job, mpsc::channel(1).1).await.is_err());
     for count in [0, 1, 9, usize::MAX] {
-        assert!(api.probe(count).await.is_err());
+        assert!(api.probe(count, true, "").await.is_err());
     }
     assert!(
         serde_json::from_value::<Job>(json!({"kind":"chat","root":"https://example.invalid"}))
@@ -447,6 +448,7 @@ async fn direct_reply_only_spends_one_worker_call_without_changing_parent_histor
     job.prior = vec![Line {
         role: "user".into(),
         content: "parent notes".into(),
+        review: None,
     }];
     job.routes =
         serde_json::from_value(json!([{"provider":"martllm","model":"worker-model"}])).unwrap();
@@ -568,4 +570,209 @@ fn invalid_request_caps_are_rejected() {
         assert!(b.validate().is_err());
     }
     assert!(Budget::default().validate().is_ok());
+}
+
+#[tokio::test]
+async fn restored_review_retains_the_parent_prefix_and_only_pins_the_parent() {
+    let (parent, parent_log) = fixture(vec![
+        response(json!({"role":"assistant","content":"Reviewed."})),
+        response(json!({"role":"assistant","content":"Restored."})),
+        response(json!({"role":"assistant","content":"Continued."})),
+    ]);
+    let (child, child_log) = fixture(vec![response(
+        json!({"role":"assistant","content":"Worker view."}),
+    )]);
+    let mut engine = Engine::new().unwrap();
+    engine.worker_fixture = Some(child);
+    let http = Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(4))
+        .build()
+        .unwrap();
+    let mut job = model_job();
+    job.provider = "martllm".into();
+    job.mart_route = "venice".into();
+    job.research = false;
+    job.assist = true;
+    job.brief = "Parent-only background".into();
+    job.routes =
+        serde_json::from_value(json!([{"provider":"sable","model":"worker-model"}])).unwrap();
+    job.delegate = Some(job.routes[0].clone());
+    let (tx, rx) = mpsc::channel(1);
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let sink = events.clone();
+    let emit: Emit = Arc::new(move |event| {
+        if event["type"] == "approval" {
+            tx.try_send(Decision::Approval(
+                event["token"].as_u64().unwrap() as usize,
+                true,
+            ))
+            .unwrap();
+        }
+        sink.lock().unwrap().push(event);
+    });
+    let api = Api {
+        provider: "martllm",
+        root: &parent,
+        key: "synthetic-test-only",
+        model: "test-model",
+        http: &http,
+        out: &emit,
+    };
+    engine.chat(&api, &job, rx).await.unwrap();
+    let review = events
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|v| v["type"] == "tool" && v["allowed"] == true)
+        .unwrap()["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(review.contains("Worker view."));
+    // Simulate a process restart. Only approved, visible history is available.
+    engine.forget(&job.tab);
+    job.parent = job.id;
+    job.id = "second".into();
+    job.delegate = None;
+    job.prior = vec![
+        Line {
+            role: "user".into(),
+            content: job.prompt.clone(),
+            review: Some(review),
+        },
+        Line {
+            role: "assistant".into(),
+            content: "Reviewed.".into(),
+            review: None,
+        },
+    ];
+    job.prompt = "Continue from that review".into();
+    engine.chat(&api, &job, mpsc::channel(1).1).await.unwrap();
+    job.parent = job.id;
+    job.id = "third".into();
+    job.prompt = "One more question".into();
+    engine.chat(&api, &job, mpsc::channel(1).1).await.unwrap();
+
+    let parent = parent_log.join().unwrap();
+    for pair in parent.windows(2) {
+        let previous = pair[0]["messages"].as_array().unwrap();
+        let next = pair[1]["messages"].as_array().unwrap();
+        assert!(next.starts_with(previous));
+        assert_eq!(next.len(), previous.len() + 2);
+    }
+    for request in &parent {
+        assert_eq!(
+            request["provider"],
+            json!({"only":["venice"],"allow_fallbacks":false})
+        );
+        assert_eq!(request["tools"], parent[0]["tools"]);
+        assert_eq!(
+            request
+                .to_string()
+                .matches("Parent-only background")
+                .count(),
+            1
+        );
+        assert_eq!(request.to_string().matches("Worker view.").count(), 1);
+        assert!(request.get("prefix").is_none());
+    }
+    let child = child_log.join().unwrap();
+    assert_eq!(child.len(), 1);
+    assert!(child[0].get("provider").is_none() && child[0].get("prompt_cache_key").is_none());
+    assert!(!child[0].to_string().contains(&job.brief));
+    let events = events.lock().unwrap();
+    let usage: Vec<_> = events
+        .iter()
+        .filter(|v| v["type"] == "usage")
+        .map(|v| &v["usage"])
+        .collect();
+    assert_eq!(
+        usage
+            .iter()
+            .map(|v| v["prefix"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["worker", "first", "restored", "continued"]
+    );
+    assert!(
+        usage
+            .iter()
+            .all(|v| v["cacheField"] == "prompt_cache_hit_tokens" && v["cached"] == 0)
+    );
+}
+
+#[tokio::test]
+async fn streaming_probe_reuses_messages_and_keeps_earlier_read_counters() {
+    let event_stream = |cached: usize| {
+        let body = [
+            json!({"choices":[{"delta":{"content":"ok"}}],"usage":{"prompt_tokens":1500,"prompt_tokens_details":{"cached_tokens":cached}}}),
+            json!({"choices":[],"usage":{"completion_tokens":2,"prompt_tokens_details":{"audio_tokens":0}}})
+        ].into_iter().map(|v| format!("data: {v}\n\n")).collect::<String>()+"data: [DONE]\n\n";
+        ("text/event-stream", body)
+    };
+    let (root, capture) = fixture(vec![event_stream(0), event_stream(1344)]);
+    let http = Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(4))
+        .build()
+        .unwrap();
+    let log = Arc::new(Mutex::new(vec![]));
+    let sink = log.clone();
+    let emit: Emit = Arc::new(move |v| sink.lock().unwrap().push(v));
+    let mut api = Api {
+        provider: "sable",
+        root: &root,
+        key: "synthetic-test-only",
+        model: "flash",
+        http: &http,
+        out: &emit,
+    };
+    let mut req = json!({});
+    assert!(api.apply_route(&mut req, "venice").is_err());
+    api.apply_route(&mut req, "").unwrap();
+    assert_eq!(req, json!({}));
+    api.provider = "martllm";
+    for invalid in [
+        "/bad",
+        "a b",
+        "https://example.invalid",
+        "-bad",
+        &"a".repeat(65),
+    ] {
+        assert!(api.apply_route(&mut req, invalid).is_err());
+    }
+    api.probe(2, true, "venice").await.unwrap();
+    let captured = capture.join().unwrap();
+    for req in &captured {
+        assert_eq!(req["stream"], true);
+        assert_eq!(req["stream_options"], json!({"include_usage":true}));
+        assert_eq!(
+            req["provider"],
+            json!({"only":["venice"],"allow_fallbacks":false})
+        );
+        assert!(req.get("tools").is_none() && req.get("prompt_cache_key").is_none());
+    }
+    assert!(
+        captured[1]["messages"]
+            .as_array()
+            .unwrap()
+            .starts_with(captured[0]["messages"].as_array().unwrap())
+    );
+    let log = log.lock().unwrap();
+    let usage: Vec<_> = log
+        .iter()
+        .filter(|v| v["type"] == "usage")
+        .map(|v| &v["usage"])
+        .collect();
+    assert_eq!(usage.len(), 2);
+    assert_eq!(usage[0]["cached"], 0);
+    assert_eq!(usage[1]["cached"], 1344);
+    assert_eq!(usage[1]["input"], 1500);
+    assert_eq!(usage[1]["output"], 2);
+    assert_eq!(
+        usage[1]["cacheField"],
+        "prompt_tokens_details.cached_tokens"
+    );
+    assert_eq!(usage[1]["prefix"], "continued");
+    assert!(!log.iter().any(|v| v["type"] == "delta"));
 }

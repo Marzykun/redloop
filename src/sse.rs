@@ -50,12 +50,30 @@ pub struct Stream {
     finish: Option<String>,
 }
 
+// OpenAI-compatible gateways sometimes send input accounting up front
+// and completion accounting in a later, separate usage-only event. These
+// are partial snapshots, never increments. Nulls carry no new information.
+fn merge_usage(current: &mut Value, update: &Value) {
+    if let Some(fields) = update.as_object() {
+        if !current.is_object() {
+            *current = json!({});
+        }
+        for (key, value) in fields {
+            if !value.is_null() {
+                merge_usage(&mut current[key], value);
+            }
+        }
+    } else if !update.is_null() {
+        *current = update.clone();
+    }
+}
+
 impl Stream {
     /// A usage-only event may follow the final choice. Never execute a
     /// partially received tool call, even if its arguments happen to parse.
     pub fn append(&mut self, event: &Value) -> Result<()> {
         if event["usage"].is_object() {
-            self.usage = event["usage"].clone();
+            merge_usage(&mut self.usage, &event["usage"]);
         }
         let choice = &event["choices"][0];
         if choice.is_null() {
@@ -157,5 +175,36 @@ mod tests {
             .unwrap();
         assert!(stream.finish(true).is_err());
         assert!(Stream::default().finish(false).is_err());
+    }
+
+    #[test]
+    fn streaming_usage_preserves_partial_counters_without_double_counting() {
+        let mut stream = Stream::default();
+        for event in [
+            json!({"choices":[{"delta":{"content":"ok"}}],"usage":{"prompt_tokens":1536,
+                "prompt_tokens_details":{"cached_tokens":1280},"completion_tokens":1}}),
+            json!({"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"completion_tokens":2}}),
+            json!({"choices":[],"usage":{"prompt_tokens":null,"prompt_tokens_details":{
+                "cached_tokens":null,"audio_tokens":0},"completion_tokens":2}}),
+            json!({"choices":[],"usage":{}}),
+        ] {
+            stream.append(&event).unwrap();
+        }
+        let result = stream.finish(true).unwrap();
+        let usage = &result["usage"];
+        assert_eq!(usage["prompt_tokens"], 1536);
+        assert_eq!(usage["prompt_tokens_details"]["cached_tokens"], 1280);
+        assert_eq!(usage["prompt_tokens_details"]["audio_tokens"], 0);
+        assert_eq!(usage["completion_tokens"], 2);
+    }
+
+    #[test]
+    fn latest_explicit_counter_wins_including_zero() {
+        let mut state = json!({"prompt_tokens_details":{"cached_tokens":128}});
+        merge_usage(
+            &mut state,
+            &json!({"prompt_tokens_details":{"cached_tokens":0}}),
+        );
+        assert_eq!(state["prompt_tokens_details"]["cached_tokens"], 0);
     }
 }

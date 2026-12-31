@@ -36,6 +36,8 @@ export type Profile = {
   configured: boolean
 }
 export type Usage = {
+  prefix?: 'first' | 'continued' | 'restored' | 'worker'
+  cacheField?: string
   input: number | null
   cached: number | null
   output: number | null
@@ -83,12 +85,20 @@ export type Session = {
   assist?: boolean
   economy?: boolean
   directReply?: boolean
+  martRoute?: string
   cacheKey?: string
   brief?: string
   draft: string
   turns: Turn[]
 }
-export type Probe = Run & { provider: string; model: string; turns: number; source?: 'cli' }
+export type Probe = Run & {
+  provider: string
+  model: string
+  turns: number
+  source?: 'cli'
+  stream?: boolean
+  martRoute?: string
+}
 type Settings = {
   theme: 'dark' | 'light' | 'system'
   motion: boolean
@@ -113,7 +123,7 @@ type Modal =
   | { kind: 'rename' | 'delete'; id: string }
   | { kind: 'close' | 'clear' | 'clearTests' | 'unsaved' }
   | { kind: 'model'; id: string }
-  | { kind: 'probe'; provider: string; model: string; turns: number }
+  | { kind: 'probe'; provider: string; model: string; turns: number; martRoute?: string }
 type Incoming =
   | { type: 'providerChanged'; id?: string; profiles?: Profile[]; error?: string }
   | {
@@ -220,6 +230,8 @@ export function editProvider(action: 'add' | 'rotate' | 'remove', id?: string) {
 }
 export const pending = (s: Session) => (s.turns.at(-1)?.phase ? s.turns.at(-1) : undefined)
 export const currentProbe = () => db.probes.find((p) => p.phase)
+export const matchingProbe = (s: Session) =>
+  db.probes.find((p) => p.provider === s.provider && p.model === s.model && p.martRoute === s.martRoute)
 export const sortedTabs = () =>
   db.tabs.slice().sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.at - a.at)
 export const finished = (t: Turn) => !t.phase && !t.cancelled && !t.error
@@ -320,7 +332,9 @@ export function show(page: Page, tool: ToolId | null = null) {
   if (page === 'cache') {
     const running = currentProbe()
     const current = active()
-    selectUsage(running?.id ?? (current.turns.length ? current.id : (db.probes[0]?.id ?? current.id)))
+    selectUsage(
+      running?.id ?? (current.turns.length ? current.id : (matchingProbe(current)?.id ?? current.id)),
+    )
   }
   draw()
   if (page === 'chat') focusDraft()
@@ -360,6 +374,7 @@ export function reuseSetup(s: Session) {
   copy.economy = s.economy
   copy.research = s.research
   copy.cacheKey = s.cacheKey
+  copy.martRoute = s.martRoute
   copy.brief = s.brief
   draw(true)
 }
@@ -402,6 +417,7 @@ export function chooseModel(s: Session, id: string, model: string) {
   if (s.turns.length || (s.brief && s.provider !== id)) {
     newSession(id, s.private)
   } else {
+    if (s.provider !== id || s.model !== value) delete s.martRoute
     s.provider = id
     s.model = value
     selectTab(s.id)
@@ -435,10 +451,15 @@ export function submit(s: Session) {
   }
   const direct = !!mention && directReply(s)
   const history = direct ? [] : s.turns.filter((t) => finished(t) && !t.direct)
-  const prior = history.flatMap((t) => [
-    { role: 'user', content: t.prompt },
-    { role: 'assistant', content: t.text },
-  ])
+  const prior = history.flatMap((t) => {
+    const call = t.calls?.[0]
+    const reviewed =
+      call?.name === 'delegate_task' && call.allowed && call.text ? exactMention(t.prompt) : null
+    return [
+      { role: 'user', content: reviewed?.task ?? t.prompt, review: reviewed ? call.text : undefined },
+      { role: 'assistant', content: t.text },
+    ]
+  })
   const turn: Turn = {
     ...newRun(),
     prompt,
@@ -459,6 +480,7 @@ export function submit(s: Session) {
     routes: direct && mention ? [mention.target] : s.assist || mention ? routes() : [],
     delegate: mention?.target,
     direct,
+    martRoute: !direct && s.provider === 'martllm' ? s.martRoute : undefined,
     budget: economy(s) ? smallBudget : undefined,
     cacheKey: direct ? '' : s.cacheKey || '',
     brief: direct ? '' : s.brief || '',
@@ -491,14 +513,16 @@ export function decide(turn: Turn, allow: boolean) {
   turn.phase = 'waiting'
   draw()
 }
-export function startProbe(provider: string, model: string, turns: number) {
+export function startProbe(provider: string, model: string, turns: number, martRoute?: string) {
   if (currentProbe()) return
   if (!available({ provider, model })) return notify('Enable this model in Settings first.')
-  const probe: Probe = { ...newRun(), provider, model, turns }
+  const probe: Probe = { ...newRun(), provider, model, turns, stream: settings.stream, martRoute }
   db.probes.unshift(probe)
   ui.filter = probe.id
   show('cache')
-  post('start', { job: { id: probe.id, kind: 'probe', provider, model, turns } })
+  post('start', {
+    job: { id: probe.id, kind: 'probe', provider, model, turns, stream: probe.stream, martRoute },
+  })
   draw(true)
 }
 export function lookup() {

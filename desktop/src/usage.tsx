@@ -5,12 +5,21 @@ import {
   profile,
   settings,
   selectUsage,
+  matchingProbe,
   show,
   type Usage,
   type Turn,
   type Session,
 } from './store'
-import { aggregate, estimate, dollars } from './metrics'
+import {
+  aggregate,
+  estimate,
+  dollars,
+  cacheCounter,
+  cacheRead,
+  cacheSummary,
+  prefixLabel,
+} from './metrics'
 import { duration, num, percent } from './common'
 
 export const speed = (value: number | null) => (value == null ? '—' : value.toFixed(1) + ' tok/s')
@@ -26,7 +35,7 @@ function expiry(row: Usage | undefined, now: number) {
 }
 function openDetails(s: Session) {
   show('cache')
-  selectUsage(s.id)
+  if (s.turns.some((t) => t.usage.length)) selectUsage(s.id)
 }
 export function SessionMeter({ compact }: { compact: boolean }) {
   const s = active()
@@ -37,9 +46,10 @@ export function SessionMeter({ compact }: { compact: boolean }) {
   }, [])
   const list = s.turns.flatMap((t) => t.usage)
   const total = aggregate(list)
+  const summary = cacheSummary(list)
   const cost = estimate(list, settings.prices)
   const latest = list.findLast((r) => !r.agent) ?? list.at(-1)
-  const hit = list.findLast((r) => !r.agent && r.cached != null && r.cached > 0)
+  const hit = list.findLast((r) => !r.agent && (cacheRead(r) ?? 0) > 0)
   const known = list.reduce((sum, r) => sum + (r.input ?? 0) + (r.output ?? 0), 0)
   const tokens =
     total.total != null ? num(total.total) : known ? num(known) + '+' : list.length ? '—' : '0'
@@ -62,14 +72,24 @@ export function SessionMeter({ compact }: { compact: boolean }) {
     >
       <span class="meter-row">
         <Activity />
-        <span class="grow clip">{tokens} tokens</span>
+        <span class="grow clip">{list.length ? tokens + ' tokens' : 'No requests yet'}</span>
         <span>{percent(total.percent)}</span>
       </span>
       <span class="meter-line">
         <i style={{ width: (total.percent ?? 0) + '%' }} />
       </span>
       <small class="clip">
-        {list.length ? num(total.cached) + ' cached · ' + label : 'Session usage'}
+        {list.length
+          ? total.cached == null
+            ? summary.label
+            : total.cached === 0
+              ? summary.label +
+                ' · ' +
+                (list.every((r) => r.agent) ? 'Standalone' : list.length === 1 ? 'First request' : label)
+              : num(total.cached) + ' cached · ' + label
+          : matchingProbe(s)
+            ? 'View saved cache tests'
+            : 'Session usage'}
       </small>
       {cost && (
         <small class="clip">
@@ -85,6 +105,7 @@ export function ExchangeUsage({ turn, s }: { turn: Turn; s: Session }) {
   const cost = estimate(turn.usage, settings.prices)
   const elapsedMs = turn.wallMs ?? u.time
   const agents = turn.usage.filter((r) => r.agent)
+  const cache = cacheSummary(turn.usage)
   return (
     <details class="exchange-usage">
       <summary title="Throughput uses reported output tokens divided by model request time. Expand for details.">
@@ -101,7 +122,17 @@ export function ExchangeUsage({ turn, s }: { turn: Turn; s: Session }) {
         </span>
         <span>
           <Database />
-          {u.percent === null ? 'Cache unknown' : percent(u.percent) + ' cached'}
+          {u.percent === null
+            ? cache.hits
+              ? cache.label
+              : 'Cache unknown'
+            : u.cached === 0 && turn.usage.length === 1
+              ? turn.usage[0].agent
+                ? 'Standalone · miss'
+                : turn.usage[0].prefix === 'first'
+                  ? 'First request · miss'
+                  : 'Cache miss'
+              : percent(u.percent) + ' cached'}
         </span>
         {cost && <span>Est. {dollars(cost.total)}</span>}
       </summary>
@@ -110,6 +141,18 @@ export function ExchangeUsage({ turn, s }: { turn: Turn; s: Session }) {
           {turn.usage.length} model {turn.usage.length === 1 ? 'request' : 'requests'} ·{' '}
           {duration(u.time)} on requests · {num(u.total)} total tokens
         </span>
+        {turn.usage.map((row, index) => (
+          <span key={'cache-' + index}>
+            {[
+              profile(row.provider || '')?.name,
+              prefixLabel(row),
+              cacheRead(row) == null ? '' : num(cacheRead(row)) + ' cached',
+              cacheCounter(row),
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </span>
+        ))}
         {cost && cost.discount > 0 && <span>Estimated cache discount {dollars(cost.discount)}</span>}
         {!cost && !!turn.usage.length && (
           <span>Estimates need rates for each model and reported token counts.</span>
@@ -138,7 +181,7 @@ export function CacheNote({ list }: { list: Usage[] }) {
   }, [])
   const row = list.findLast((r) => !r.agent) ?? list.at(-1)
   const cost = estimate(list, settings.prices)
-  const last = list.findLast((r) => r.cached != null && r.cached > 0)
+  const last = list.findLast((r) => (cacheRead(r) ?? 0) > 0)
   const u = aggregate(list)
   return (
     <div class="cache-note">

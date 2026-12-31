@@ -561,6 +561,16 @@ function Composer({ s }: { s: Session }) {
           )}
         </div>
       )}
+      {s.martRoute && !(directed && directReply(s)) && (
+        <button
+          type="button"
+          class="agent-hint"
+          title="MartLLM parent requests only. Fallback is off."
+          onClick={() => modal({ kind: 'rename', id: s.id })}
+        >
+          Parent route · {s.martRoute} · Fallback off
+        </button>
+      )}
       {!!s.brief && !locked && (
         <button type="button" class="agent-hint" onClick={() => modal({ kind: 'rename', id: s.id })}>
           <BookOpen />

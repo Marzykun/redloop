@@ -306,6 +306,7 @@ try {
   }
   await import('./check-agents.mjs')
   await import('./check-providers.mjs')
+  await import('./check-cache.mjs')
   console.log('Desktop interactions, privacy, layout, persistence and mock IPC passed')
 } catch (error) {
   console.error(errors)

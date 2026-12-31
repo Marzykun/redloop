@@ -360,9 +360,10 @@ function SessionSettings({ s }: { s: Session }) {
   const [mode, setMode] = useState(s.economy == null ? 'default' : s.economy ? 'economy' : 'standard')
   const [name, setName] = useState(s.title)
   const [key, setKey] = useState(s.cacheKey || '')
+  const [route, setRoute] = useState(s.martRoute || '')
   const [brief, setBrief] = useState(s.brief || '')
   return (
-    <Dialog title="Session options" onClose={dismiss}>
+    <Dialog title="Session options" onClose={dismiss} extra="session-options">
       <form
         onSubmit={(e) => {
           e.preventDefault()
@@ -370,6 +371,7 @@ function SessionSettings({ s }: { s: Session }) {
           s.brief = brief.trim()
           s.title = name.trim()
           s.cacheKey = key
+          s.martRoute = s.provider === 'martllm' && route ? route.trim() : undefined
           s.economy = mode === 'default' ? undefined : mode === 'economy'
           dismiss()
           draw(true)
@@ -425,6 +427,27 @@ function SessionSettings({ s }: { s: Session }) {
             </span>
           </label>
         )}
+        {s.provider === 'martllm' && (
+          <label class="form-label">
+            MartLLM upstream route (optional)
+            <input
+              class="field mono"
+              aria-label="MartLLM upstream route"
+              value={route}
+              disabled={locked}
+              spellcheck={false}
+              maxLength={64}
+              pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,63}"
+              title="Enter a MartLLM route ID made of letters, digits, dots, dashes and underscores."
+              placeholder="Automatic · enter a route ID to pin"
+              onInput={(e) => setRoute(e.currentTarget.value)}
+            />
+            <span class="small muted">
+              Use a MartLLM provider route ID to pin parent requests and turn off fallback. Price and
+              availability can change. The server determines cache hits.
+            </span>
+          </label>
+        )}
         {(!locked || s.cacheKey) && (
           <label class="form-label">
             Cache label (optional)
@@ -448,7 +471,7 @@ function SessionSettings({ s }: { s: Session }) {
           <button
             class="quiet reuse-setup"
             type="button"
-            title="Reuse the same model, tools, brief and cache label in a new tab without any messages or files"
+            title="Reuse the model, route, tools, brief and cache label in a new tab without messages or files"
             onClick={() => reuseSetup(s)}
           >
             <Copy />
@@ -636,11 +659,18 @@ export function ModalLayer() {
           uses API credit. No local files, session history or tools are included.
         </p>
         <p class="mono small">{m.model}</p>
+        <p>
+          {settings.stream ? 'Streaming with usage reporting.' : 'Non-streaming responses.'}{' '}
+          {m.martRoute && 'Pinned route ' + m.martRoute + ' · No fallback.'}
+        </p>
         <div class="actions end">
           <button data-first class="btn" onClick={dismiss}>
             Cancel
           </button>
-          <button class="btn primary" onClick={() => startProbe(m.provider, m.model, m.turns)}>
+          <button
+            class="btn primary"
+            onClick={() => startProbe(m.provider, m.model, m.turns, m.martRoute)}
+          >
             Run paid test
           </button>
         </div>
