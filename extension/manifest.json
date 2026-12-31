@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "Redloop Tab Link",
+  "version": "0.3.0",
+  "description": "Connect one selected tab to Redloop for review. Click again to disconnect.",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "nativeMessaging"
+  ],
+  "icons": {"16":"icon16.png","32":"icon32.png","48":"icon48.png","128":"icon128.png"},
+  "action": {
+    "default_icon": {"16":"icon16.png","32":"icon32.png","48":"icon48.png","128":"icon128.png"},
+    "default_title": "Connect this tab to Redloop"
+  },
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApURP1czq7V5tYU53AqgfWVgYZn98GJMCpTGkfbbAMZb+am4Lxgpitmg4Fo5uo0Pi1j5daimLscDmPMszVboQsiG2/qjVW4g4QA+5uDeAz/EMb80tk+Qgq92zyLwRM0mhGWX1cDrj4ur/Yix2aVS4oUk2Vx7Lcw/AnWGoUD2Uk0qwOKQcCP6vrodPG70eRTJYyDqKxno8DWuBDzG/ugeV1uxcaBXujEPpjHbLNkcICSpa25wjE/sM2J/t9uzln8WWubtLaDf0dvAuQhQ7GVO61ojcy388R7kjPXS58qpNYoM1/3Zok9XNaC1rSyo2ZyDYC8GKK5G4+SM3lJngOfemawIDAQAB"
+}

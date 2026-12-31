@@ -1,0 +1,130 @@
+import { useEffect, useState } from 'preact/hooks'
+import { Activity, Clock3, Database, Gauge } from 'lucide-preact'
+import { active, profile, selectUsage, show, type Usage, type Turn, type Session } from './store'
+import { aggregate } from './metrics'
+import { duration, num, percent } from './common'
+
+export const speed = (value: number | null) => (value == null ? '—' : value.toFixed(1) + ' tok/s')
+function elapsed(ms: number) {
+  if (ms < 60000) return Math.max(0, Math.floor(ms / 1000)) + 's'
+  if (ms < 3600000) return Math.floor(ms / 60000) + 'm'
+  if (ms < 86400000) return Math.floor(ms / 3600000) + 'h'
+  return Math.floor(ms / 86400000) + 'd'
+}
+function expiry(row: Usage | undefined, now: number) {
+  if (!row?.expiresAt) return 'Expiry unreported'
+  return row.expiresAt <= now ? 'Cache expired' : 'Expires in ' + elapsed(row.expiresAt - now)
+}
+function openDetails(s: Session) {
+  show('cache')
+  selectUsage(s.id)
+}
+export function SessionMeter({ compact }: { compact: boolean }) {
+  const s = active()
+  const [now, setNow] = useState(Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 5000)
+    return () => clearInterval(timer)
+  }, [])
+  const list = s.turns.flatMap((t) => t.usage)
+  const total = aggregate(list)
+  const latest = list.findLast((r) => !r.agent)
+  const hit = list.findLast((r) => !r.agent && r.cached != null && r.cached > 0)
+  const known = list.reduce((sum, r) => sum + (r.input ?? 0) + (r.output ?? 0), 0)
+  const tokens =
+    total.total != null ? num(total.total) : known ? num(known) + '+' : list.length ? '—' : '0'
+  const label = expiry(latest, now)
+  return (
+    <button
+      class={'session-meter' + (compact ? ' rail' : '')}
+      aria-label="Session token usage"
+      onClick={() => openDetails(s)}
+      title={
+        'Session · ' +
+        tokens +
+        ' tokens · ' +
+        num(total.cached) +
+        ' cached · ' +
+        label +
+        (hit?.at ? ' · last hit ' + elapsed(now - hit.at) + ' ago' : '')
+      }
+    >
+      <span class="meter-row">
+        <Activity />
+        <span class="grow clip">{tokens} tokens</span>
+        <span>{percent(total.percent)}</span>
+      </span>
+      <span class="meter-line">
+        <i style={{ width: (total.percent ?? 0) + '%' }} />
+      </span>
+      <small class="clip">
+        {list.length ? num(total.cached) + ' cached · ' + label : 'Session usage'}
+      </small>
+    </button>
+  )
+}
+export function ExchangeUsage({ turn, s }: { turn: Turn; s: Session }) {
+  const u = aggregate(turn.usage)
+  const elapsedMs = turn.wallMs ?? u.time
+  const agents = turn.usage.filter((r) => r.agent)
+  return (
+    <details class="exchange-usage">
+      <summary title="Throughput uses reported output tokens divided by model request time. Expand for details.">
+        <span>
+          <Gauge />
+          {speed(u.tps)}
+        </span>
+        <span>
+          <Clock3 />
+          {duration(elapsedMs)}
+        </span>
+        <span>
+          {num(u.input)} in · {num(u.output)} out
+        </span>
+        <span>
+          <Database />
+          {u.percent === null ? 'Cache unknown' : percent(u.percent) + ' cached'}
+        </span>
+      </summary>
+      <div class="turn-detail">
+        <span>
+          {turn.usage.length} model {turn.usage.length === 1 ? 'request' : 'requests'} ·{' '}
+          {duration(u.time)} on requests · {num(u.total)} total tokens
+        </span>
+        {u.first != null && <span>First visible text in {duration(u.first)}</span>}
+        <span>Throughput includes model latency and excludes time waiting for tool approvals.</span>
+        {!!agents.length &&
+          agents.map((r, i) => (
+            <span key={i}>
+              Subagent · {profile(r.provider || '')?.name} / {r.model} · {speed(aggregate([r]).tps)} ·{' '}
+              {duration(r.ms)}
+            </span>
+          ))}
+        <button class="inline" onClick={() => openDetails(s)}>
+          View session usage
+        </button>
+      </div>
+    </details>
+  )
+}
+export function CacheNote({ list }: { list: Usage[] }) {
+  const [now, setNow] = useState(Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 5000)
+    return () => clearInterval(timer)
+  }, [])
+  const row = list.findLast((r) => !r.agent)
+  const last = list.findLast((r) => r.cached != null && r.cached > 0)
+  const u = aggregate(list)
+  return (
+    <div class="cache-note">
+      <span>{num(u.total)} total tokens</span>
+      <span>{num(u.output)} output</span>
+      <span>{speed(u.tps)}</span>
+      <span title="Only explicit provider expiration timestamps are shown. No background requests are sent.">
+        {expiry(row, now)}
+      </span>
+      {last?.at && <span>Last hit {elapsed(now - last.at)} ago</span>}
+    </div>
+  )
+}

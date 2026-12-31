@@ -1,0 +1,428 @@
+use super::*;
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    net::TcpListener,
+    thread,
+};
+
+// A loopback-only Chat Completions stand-in. Nothing here loads a user key
+// or performs a public database request.
+fn fixture(responses: Vec<(&'static str, String)>) -> (String, thread::JoinHandle<Vec<Value>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let root = format!("http://{}", listener.local_addr().unwrap());
+    let handle = thread::spawn(move || {
+        let mut requests = Vec::new();
+        for (mime, body) in responses {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut reader = BufReader::new(&socket);
+            let mut headers = String::new();
+            loop {
+                let n = reader.read_line(&mut headers).unwrap();
+                assert!(n > 0);
+                if headers.ends_with("\r\n\r\n") {
+                    break;
+                }
+            }
+            let lower = headers.to_ascii_lowercase();
+            assert!(lower.starts_with("post /chat/completions "));
+            assert!(lower.contains("authorization: bearer synthetic-test-only"));
+            let len = lower
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length: "))
+                .unwrap()
+                .parse::<usize>()
+                .unwrap();
+            let mut input = vec![0u8; len];
+            reader.read_exact(&mut input).unwrap();
+            requests.push(serde_json::from_slice(&input).unwrap());
+            write!(socket,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: {mime}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        }
+        requests
+    });
+    (root, handle)
+}
+fn response(message: Value) -> (&'static str, String) {
+    ("application/json",json!({"choices":[{"message":message}],"usage":{"prompt_tokens":512,"prompt_cache_hit_tokens":0,"completion_tokens":3}}).to_string())
+}
+fn model_job() -> Job {
+    Job {
+        id: "first".into(),
+        tab: "sample".into(),
+        provider: "test".into(),
+        model: "test-model".into(),
+        prompt: "Find a publication".into(),
+        stream: true,
+        research: true,
+        cache_key: "review-v1".into(),
+        ..Job::default()
+    }
+}
+
+#[tokio::test]
+async fn approval_denial_and_stream_keep_exact_native_prefix() {
+    let tool = json!({"role":"assistant","content":null,"tool_calls":[{
+        "id":"r1","type":"function","function":{"name":"paper_search","arguments":r#"{"query":"security usability"}"#}
+    }]});
+    let stream=[
+        json!({"choices":[{"delta":{"role":"assistant","reasoning_content":"private-only"}}]}),
+        json!({"choices":[{"delta":{"content":"Visible "}}]}),
+        json!({"choices":[{"delta":{"content":"text"},"finish_reason":"stop"}]}),
+        json!({"choices":[],"usage":{"prompt_tokens":1024,"prompt_tokens_details":{"cached_tokens":768},
+            "completion_tokens":9,"completion_tokens_details":{"reasoning_tokens":4}}})
+    ].into_iter().map(|v|format!("data: {v}\n\n")).collect::<String>()+"data: [DONE]\n\n";
+    let (root, capture) = fixture(vec![
+        response(tool),
+        ("text/event-stream", stream),
+        response(json!({"role":"assistant","content":"Follow-up"})),
+    ]);
+    let engine = Engine::new().unwrap();
+    let http = Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(4))
+        .build()
+        .unwrap();
+    let output = Arc::new(Mutex::new(Vec::new()));
+    let observed = output.clone();
+    let (tx, rx) = mpsc::channel(2);
+    let emit: Emit = Arc::new(move |v| {
+        if v["type"] == "approval" {
+            // A stale token must not approve the next action.
+            tx.try_send(Decision::Approval(0, true)).unwrap();
+            tx.try_send(Decision::Approval(
+                v["token"].as_u64().unwrap() as usize,
+                false,
+            ))
+            .unwrap();
+        }
+        observed.lock().unwrap().push(v);
+    });
+    let api = Api {
+        root: &root,
+        key: "synthetic-test-only",
+        model: "test-model",
+        http: &http,
+        out: &emit,
+    };
+    let mut job = model_job();
+    engine.chat(&api, &job, rx).await.unwrap();
+    job.parent = job.id;
+    job.id = "second".into();
+    job.prompt = "Follow up".into();
+    engine.chat(&api, &job, mpsc::channel(1).1).await.unwrap();
+    let requests = capture.join().unwrap();
+    assert_eq!(requests.len(), 3);
+    for r in &requests {
+        assert_eq!(r["prompt_cache_key"], "review-v1");
+        assert_eq!(r["tools"], requests[0]["tools"]);
+        assert_eq!(r["stream_options"]["include_usage"], true);
+    }
+    for pair in requests.windows(2) {
+        let prev = pair[0]["messages"].as_array().unwrap();
+        let next = pair[1]["messages"].as_array().unwrap();
+        assert!(next.starts_with(prev));
+        assert_eq!(prev.len() + 2, next.len());
+    }
+    assert_eq!(requests[1]["messages"][3]["tool_call_id"], "r1");
+    assert!(
+        requests[1]["messages"][3]["content"]
+            .as_str()
+            .unwrap()
+            .contains("denied")
+    );
+    assert_eq!(
+        requests[2]["messages"][4]["reasoning_content"],
+        "private-only"
+    );
+    let events = output.lock().unwrap();
+    assert!(!json!(*events).to_string().contains("private-only"));
+    assert!(events.iter().any(|e| e["phase"] == "thinking"));
+    assert!(
+        events
+            .iter()
+            .any(|e| e["usage"]["cached"] == 768 && e["usage"]["reasoning"] == 4)
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| e["type"] == "tool" && e["allowed"] == false)
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e["type"] == "delta")
+            .filter_map(|e| e["text"].as_str())
+            .collect::<String>(),
+        "Visible textFollow-up"
+    );
+    engine.forget("sample");
+    assert!(engine.transcripts.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn invalid_inputs_rejected_before_request() {
+    let emit: Emit = Arc::new(|_| panic!("Unexpected request"));
+    let engine = Engine::new().unwrap();
+    let api = Api {
+        root: "",
+        key: "synthetic-test-only",
+        model: "test-model",
+        http: &engine.http,
+        out: &emit,
+    };
+    let mut job = model_job();
+    job.cache_key = "invalid key".into();
+    assert!(engine.chat(&api, &job, mpsc::channel(1).1).await.is_err());
+    job.cache_key.clear();
+    job.prior.push(Line {
+        role: "system".into(),
+        content: "fake".into(),
+    });
+    assert!(engine.chat(&api, &job, mpsc::channel(1).1).await.is_err());
+    for count in [0, 1, 9, usize::MAX] {
+        assert!(api.probe(count).await.is_err());
+    }
+    assert!(
+        serde_json::from_value::<Job>(json!({"kind":"chat","root":"https://example.invalid"}))
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn subagent_replies_are_isolated_bounded_and_metered() {
+    let response = json!({"choices":[{"message":{"role":"assistant","content":"A second opinion","tool_calls":[]}}],
+        "usage":{"prompt_tokens":640,"prompt_tokens_details":{"cached_tokens":320,"cache_expires_at":1900000123},"completion_tokens":9}});
+    let (root, capture) = fixture(vec![("application/json", response.to_string())]);
+    let http = Client::builder().no_proxy().build().unwrap();
+    let output = Arc::new(Mutex::new(Vec::new()));
+    let observed = output.clone();
+    let emit: Emit = Arc::new(move |v| observed.lock().unwrap().push(v));
+    let worker = Api {
+        root: &root,
+        key: "synthetic-test-only",
+        model: "worker/model",
+        http: &http,
+        out: &emit,
+    };
+    assert_eq!(
+        tools::worker_reply(&worker, "Only this task")
+            .await
+            .unwrap(),
+        "A second opinion"
+    );
+    let requests = capture.join().unwrap();
+    let body = &requests[0];
+    assert_eq!(body["messages"].as_array().unwrap().len(), 2);
+    assert_eq!(body["messages"][1]["content"], "Only this task");
+    assert_eq!(body["model"], "worker/model");
+    assert_eq!(body["max_tokens"], 2048);
+    assert!(body.get("tools").is_none());
+    assert!(body.get("prompt_cache_key").is_none());
+    let events = output.lock().unwrap();
+    assert!(events.iter().any(|e|e["usage"]["expiresAt"]==1_900_000_123_000u64&&e["usage"]["cached"]==320));
+    assert!(!events.iter().any(|e| e["type"] == "delta"));
+}
+
+#[tokio::test]
+async fn explicit_delegation_requires_a_listed_route_and_current_approval() {
+    let engine = Engine::new().unwrap();
+    let (tx, rx) = mpsc::channel(3);
+    let emit: Emit = Arc::new(move |v| {
+        assert_ne!(v["phase"], "waiting");
+        if v["type"] == "approval" {
+            assert_eq!(v["name"], "delegate_task");
+            assert_eq!(v["args"]["provider"], "martllm");
+            assert_eq!(v["args"]["task"], "Find a publication");
+            assert!(!v.to_string().contains("private brief"));
+            tx.try_send(Decision::Approval(0, true)).unwrap();
+            tx.try_send(Decision::Approval(
+                v["token"].as_u64().unwrap() as usize,
+                false,
+            ))
+            .unwrap();
+        }
+    });
+    let api = Api {
+        root: "",
+        key: "synthetic-test-only",
+        model: "test-model",
+        http: &engine.http,
+        out: &emit,
+    };
+    let mut job = model_job();
+    job.brief = "private brief".into();
+    job.delegate =
+        Some(serde_json::from_value(json!({"provider":"martllm","model":"worker/model"})).unwrap());
+    let error = engine
+        .chat(&api, &job, mpsc::channel(1).1)
+        .await
+        .unwrap_err();
+    assert!(error.contains("disabled"));
+    job.routes.push(job.delegate.clone().unwrap());
+    let error = engine.chat(&api, &job, rx).await.unwrap_err();
+    assert!(error.contains("Subagent denied"));
+    assert!(engine.transcripts.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn stable_prefix_and_local_inspection_never_forward_an_unapproved_preview() {
+    let calls = json!({"role":"assistant","content":null,"tool_calls":[
+        {"id":"local","type":"function","function":{"name":"inspect_evidence","arguments":r#"{"operation":"timeline"}"#}},
+        {"id":"models","type":"function","function":{"name":"list_models","arguments":r#"{"provider":"martllm","query":"worker"}"#}}
+    ]});
+    let (root, capture) = fixture(vec![
+        response(calls),
+        response(json!({"role":"assistant","content":"OK"})),
+        response(json!({"role":"assistant","content":"Next"})),
+    ]);
+    let engine = Engine::new().unwrap();
+    let http = Client::builder().no_proxy().build().unwrap();
+    let (tx, rx) = mpsc::channel(3);
+    let emit: Emit = Arc::new(move |e| {
+        let token = e["token"].as_u64().unwrap_or_default() as usize;
+        if e["type"] == "inspect" {
+            tx.try_send(Decision::Preview(token, "should stay local".into()))
+                .unwrap();
+        }
+        if e["type"] == "approval" {
+            assert_eq!(e["preview"], "should stay local");
+            tx.try_send(Decision::Approval(token, false)).unwrap();
+        }
+    });
+    let api = Api {
+        root: &root,
+        key: "synthetic-test-only",
+        model: "test-model",
+        http: &http,
+        out: &emit,
+    };
+    let mut job = model_job();
+    job.assist = true;
+    job.evidence = true;
+    job.brief = "REUSABLE_BRIEF".to_owned();
+    job.routes=serde_json::from_value(json!([{"provider":"martllm","model":"listed-worker"},{"provider":"sable","model":"another-worker"}])).unwrap();
+    engine.chat(&api, &job, rx).await.unwrap();
+    job.routes.clear();
+    job.evidence = false;
+    job.parent = job.id;
+    job.id = "second".into();
+    job.prompt = "Another task".into();
+    engine.chat(&api, &job, mpsc::channel(1).1).await.unwrap();
+    let requests = capture.join().unwrap();
+    let names = requests[0]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["function"]["name"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert!(names.is_sorted());
+    assert!(
+        names.contains(&"delegate_task")
+            && names.contains(&"browser_read")
+            && names.contains(&"inspect_evidence")
+    );
+    assert!(!requests[0].to_string().contains("listed-worker"));
+    assert!(requests[1].to_string().contains("listed-worker"));
+    for r in &requests {
+        let encoded = r.to_string();
+        assert!(!encoded.contains("another-worker") && !encoded.contains("should stay local"));
+        assert_eq!(encoded.matches("REUSABLE_BRIEF").count(), 1);
+        assert_eq!(r["tools"], requests[0]["tools"]);
+        assert!(
+            r["messages"]
+                .as_array()
+                .unwrap()
+                .starts_with(requests[0]["messages"].as_array().unwrap())
+        );
+    }
+}
+
+// Two independent HTTP fixtures exercise the complete parent -> approval ->
+// child -> parent path without using the machine's provider credentials.
+#[tokio::test]
+async fn model_requested_delegation_shares_only_an_approved_task() {
+    let route = json!({"provider":"martllm","model":"child-model"});
+    let args =
+        json!({"provider":"martllm","model":"child-model","task":"Read this synthetic paragraph"});
+    let tool = json!({"role":"assistant","content":null,"tool_calls":[{
+        "id":"opinion","type":"function","function":{"name":"delegate_task","arguments":args.to_string()}
+    }]});
+    let (parent, capture_parent) = fixture(vec![
+        response(tool),
+        response(json!({"role":"assistant","content":"Finished."})),
+    ]);
+    let (child, capture_child) = fixture(vec![response(
+        json!({"role":"assistant","content":"Worker response."}),
+    )]);
+    let mut engine = Engine::new().unwrap();
+    engine.worker_fixture = Some(child);
+    let http = Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(4))
+        .build()
+        .unwrap();
+    let mut job = model_job();
+    job.assist = true;
+    job.research = false;
+    job.provider = "sable".into();
+    job.brief = "Private notes from the parent".into();
+    job.routes = serde_json::from_value(json!([route])).unwrap();
+    let (tx, rx) = mpsc::channel(1);
+    let logs = Arc::new(Mutex::new(vec![]));
+    let saved = logs.clone();
+    let emit: Emit = Arc::new(move |event| {
+        if event["type"] == "approval" {
+            assert_eq!(event["args"], args);
+            tx.try_send(Decision::Approval(
+                event["token"].as_u64().unwrap() as usize,
+                true,
+            ))
+            .unwrap();
+        }
+        saved.lock().unwrap().push(event);
+    });
+    let api = Api {
+        root: &parent,
+        key: "synthetic-test-only",
+        model: "parent-model",
+        http: &http,
+        out: &emit,
+    };
+    engine.chat(&api, &job, rx).await.unwrap();
+    let parent_calls = capture_parent.join().unwrap();
+    let child_calls = capture_child.join().unwrap();
+    assert!(
+        parent_calls[0]
+            .to_string()
+            .contains("Private notes from the parent")
+    );
+    let result = &parent_calls[1]["messages"][3];
+    assert_eq!(result["tool_call_id"], "opinion");
+    assert_eq!(result["role"], "tool");
+    assert_eq!(result["content"], "MartLLM / child-model\nWorker response.");
+    let request = &child_calls[0];
+    assert_eq!(request["model"], "child-model");
+    assert_eq!(
+        request["messages"][1]["content"],
+        "Read this synthetic paragraph"
+    );
+    assert!(!request.to_string().contains(&job.prompt));
+    assert!(!request.to_string().contains(&job.brief));
+    assert!(request.get("tools").is_none() && request.get("prompt_cache_key").is_none());
+    let logs = logs.lock().unwrap();
+    assert_eq!(logs.iter().filter(|v| v["type"] == "approval").count(), 1);
+    assert_eq!(logs.iter().filter(|v| v["type"] == "usage").count(), 3);
+    assert!(
+        logs.iter()
+            .any(|v| v["usage"]["agent"] == true && v["usage"]["provider"] == "martllm")
+    );
+    assert_eq!(
+        logs.iter()
+            .filter(|v| v["type"] == "delta")
+            .map(|v| v["text"].as_str().unwrap())
+            .collect::<String>(),
+        "Finished."
+    );
+}

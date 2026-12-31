@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "local-example": {
+      "command": "your-mcp-server",
+      "args": ["--stdio"],
+      "env": { "EXAMPLE_SETTING": "replace-me" }
+    },
+    "remote-example": {
+      "url": "https://example.invalid/mcp"
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": { "driver": { "name": "Example review" } },
+      "results": [
+        {
+          "ruleId": "RETENTION",
+          "level": "warning",
+          "baselineState": "new",
+          "message": { "text": "An example retention setting needs review." }
+        },
+        {
+          "ruleId": "OWNER",
+          "level": "note",
+          "baselineState": "unchanged",
+          "message": { "text": "An example ownership field is blank." }
+        }
+      ]
+    }
+  ]
+}

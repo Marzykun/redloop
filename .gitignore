@@ -1,0 +1,20 @@
+/target
+/mcp.json
+/desktop/node_modules
+/desktop/dist
+/desktop/test-out
+/build
+
+# Per-user provider configuration and local inspection data
+.env
+.env.*
+!.env.example
+*.pem
+*.pfx
+*.key
+workspace.bin
+workspace.lock
+native-host.json
+*.log
+.DS_Store
+Thumbs.db
