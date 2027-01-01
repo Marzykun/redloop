@@ -33,6 +33,26 @@ Redloop reads the configured provider’s `/models` endpoint on demand. Search a
 | --- | --- |
 | [![Provider picker, favorites and expanded model list](docs/screenshots/models.png)](docs/screenshots/models.png) | [![Per-model switches and favorite controls](docs/screenshots/settings.png)](docs/screenshots/settings.png) |
 
+### Work in a project
+
+Open the project name in the sidebar. On the first launch after upgrading to 0.5, previous sessions and cache tests appear in **Personal**. Choose **New project** for a separate set of chats, tests, notes, report drafts and spending limits. Switching projects clears scratch tools and the browser link. Provider credentials, model visibility, favorites, rates and plugin preferences are shared across projects. Projects organize work within one Windows account.
+
+| Project overview | Model recommendations |
+| --- | --- |
+| [![Project tabs and daily limits](docs/screenshots/projects.png)](docs/screenshots/projects.png) | [![Compare measured models and connect a local server](docs/screenshots/recommendations.png)](docs/screenshots/recommendations.png) |
+
+- **Models** ranks enabled models using completed regular chats and cache tests in this project. Compare output tokens per second including wait time, measured follow-up cache reuse, or estimated cost for 1,000 input and 250 output tokens. A missing cache count stays unknown. The cost comparison uses full input rates when follow-up counts are incomplete. Pinned MartLLM routes have separate rows and retain their pin in new chats. **Use recommendation** opens a fresh chat without sending a prompt. Private chats and worker requests stay out of these rankings.
+- **[Memory](docs/screenshots/memory.png)** saves notes, imported text or an answer you choose from a regular chat. Search runs locally and matches words in titles, source labels and text. Add an excerpt to the draft to review it before sending. Notes persist even when entered with a private tab open. Each project accepts 200 notes with up to 64 KiB of text per note and 2 MiB total.
+- **Agents** lists pending reviews, active tasks, outcomes, model names, timing and estimated costs from project sessions. Open the originating chat to approve a task. Stopping a running turn also stops its parent. Older sessions may show usage without task text.
+- **Report** assembles a Markdown document from your summary, selected notes and recommended actions. It numbers the evidence and includes a dated reference for each selected note. Review the full text before copying it. No model call is required.
+- **Extensions** lets you enable or disable the built-in subagent, evidence inspection, browser excerpt and public research integrations. Changing the tool list can interrupt prompt cache reuse. The manager loads no third-party code.
+
+### Use a local model
+
+Start a trusted OpenAI-compatible server with a model already installed. Under **Projects → Models**, choose Ollama, LM Studio, llama.cpp or **Custom** for a different port. Enter the exact model ID and save the provider. Select the model to open a chat. Redloop does not download models or start servers.
+
+Enable **Projects → Overview → Local models only** to restrict new model calls, workers, tests and catalog requests to loopback in that project. This also disables public lookups and browser excerpts. Existing chats remain readable. Check that the local server itself runs inference on your machine, since it can forward requests elsewhere. Keyless local endpoints default to zero API cost unless you set rates.
+
 ### Connect a custom provider
 
 Open **Settings → Add provider**. Give the provider a short name such as `LocalLab`, enter its OpenAI-compatible API root (including any version path), its exact default model ID and its own Bearer key. Use HTTPS for a hosted service. A local server such as `http://localhost:11434/v1` can run without a key. HTTP is limited to loopback. Use a server you trust with the data you send.
@@ -57,6 +77,10 @@ With **Tools** on, models that support function calling can look up enabled prov
 [![Type @ and filter by provider or model](docs/screenshots/subagents.png)](docs/screenshots/subagents.png)
 
 ### Control API costs
+
+**Projects → Overview** provides optional daily USD limits for one project and for all projects on this device. Set rates first. Blank or zero leaves a limit off. The ledger counts new desktop usage from this version forward, including cache tests and aggregate costs from private sessions. It resets at local midnight. CLI and other apps are outside the ledger.
+
+With a limit active, each parent, worker and test request needs known rates. Redloop saves a reservation before sending, counting one input token per serialized request byte plus 256 at the higher input rate, plus the maximum output at the output rate. Standard chat output is capped at 1,024 tokens when a daily limit is active. Returned usage replaces the reservation when it can be priced. Cancellations, missing usage or uncertain billing can leave a reservation in the total. Unpriced calls made before enabling limits stay unpriced. **These are local estimates.** Provider tokenization, fees, remote usage and credits can change the actual bill.
 
 - Choose **Direct · 1 call** on a standalone @ task to skip parent review. Set the preferred mode in **Settings → API costs**. Parent review remains the default.
 - **Economy mode** requests a maximum of 1,024 output tokens per parent call, three parent calls and one worker call of up to 384 output tokens per turn. New Economy chats start with Tools off. Switch on what you need before the first parent message, or use @ without tools. **F2 → Request limits** overrides the mode for a session. Standard mode allows up to 16 parent calls and leaves the parent output limit to the provider. These limits do not cap input tokens, guarantee a dollar amount or apply to separate cache tests.
@@ -140,7 +164,7 @@ During a session, the native client retains the exact message prefix, tool schem
 2. Keep related questions in the same tab. A useful, unchanged brief and a stable set of tools give the provider more of the same beginning to reuse. [Sable](https://sableapi.com/docs) automatically looks for a matching prefix on the same account. Short prompts, write delays, evictions and routing changes can still limit reuse.
 3. [MartLLM’s automatic routing](https://martllm.com/docs/models-and-routing) can select a different upstream on each request. To restrict it, open a new MartLLM chat and press **F2 → MartLLM upstream route** before sending. Enter a supported `route_id` from the [provider directory](https://martllm.com/docs/providers). Leave it empty for automatic routing. A specified route sets `provider.only` and disables fallbacks for parent calls and matching tests. It carries over with **New session with same setup**. Standalone workers use their own routes. The restriction can change price or availability and cannot guarantee that two requests reach the same server or get a discount.
 
-Windows DPAPI protects saved sessions, drafts, preferences and diagnostics in `%LOCALAPPDATA%\Redloop\workspace.bin` under your account. Other programs acting as the same user may have access. Private tabs are excluded from this file. Providers still receive what you send. Linked source files and pending approval previews stay in memory. Approved excerpts can become part of saved conversations. **Clear history** removes local sessions, drafts, tool inputs and diagnostics. It cannot erase provider records.
+Windows DPAPI protects saved projects, notes, sessions, drafts, preferences and diagnostics in `%LOCALAPPDATA%\Redloop\workspace.bin` under your account. Other programs acting as the same user may have access. Private tabs are excluded from this file. Providers still receive what you send. Linked source files and pending approval previews stay in memory. Approved excerpts can become part of saved conversations. **Clear history** removes sessions, notes, report drafts, tool inputs and diagnostics in the current project. Daily spending totals remain. Deleting a project retains its contribution to the device total. Neither operation erases provider records.
 
 Redloop permits six concurrent desktop jobs, one per session. Each turn has a maximum of 16 parent requests. Stopping cancels local work. Providers may still charge for submitted requests. The saved workspace is limited to 31 MiB of serialized data.
 
@@ -170,7 +194,7 @@ npm --prefix desktop run test:extension
 npm --prefix desktop run screenshots
 ~~~
 
-The screenshot generator writes eleven PNGs to `docs/screenshots`. It uses simulated accounts and blocks outgoing HTTP requests.
+The screenshot generator writes fifteen PNGs to `docs/screenshots`. It uses simulated accounts and blocks outgoing HTTP requests.
 
 **Optional live delegation check** costs credit. After building the desktop app, use the following commands only if you intend to authorize one synthetic worker request and one parent request. The check compares a worker-generated code with the parent’s reply. It loads no saved sessions or browser data. The ordinary test suite uses local fixtures.
 

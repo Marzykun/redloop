@@ -47,6 +47,9 @@ pub(super) struct Endpoint {
 }
 
 impl Endpoint {
+    pub fn local(&self) -> bool {
+        endpoint(&self.root).is_ok_and(|(_, local)| local)
+    }
     pub fn key(&self) -> Result<&str> {
         self.token.as_deref().ok_or_else(|| {
             format!(
@@ -456,7 +459,8 @@ mod tests {
         change(&dir, json!({"action":"rotate","id":id,"key":""})).unwrap();
         assert_eq!(resolve(&id).unwrap().key().unwrap(), KEYLESS);
         assert_eq!(engine.catalog(&id).await.unwrap()[0]["id"], "test-model");
-        let job=serde_json::from_value::<Job>(json!({"id":"custom-test","tab":"only","kind":"chat","provider":id,"prompt":"Local test"})).unwrap();
+        let job=serde_json::from_value::<Job>(json!({"id":"custom-test","tab":"only","kind":"chat","provider":id,"localOnly":true,"prompt":"Local test"})).unwrap();
+        assert!(job.local_only);
         let results = Arc::new(Mutex::new(Vec::new()));
         let record = results.clone();
         let emit: Emit = Arc::new(move |e| record.lock().unwrap().push(e));

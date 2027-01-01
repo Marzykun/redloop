@@ -70,7 +70,7 @@ enum Action {
     Preview(Result<String>),
     Output(String, Value),
     Finished(String, Result<()>),
-    Saved(Result<()>, bool),
+    Saved(Result<()>, bool, u64),
 }
 struct Running {
     handle: JoinHandle<()>,
@@ -165,7 +165,7 @@ fn launch(check: bool) -> Result<()> {
     // pending snapshot. A final save receives an acknowledgement before exit.
     let save_to = dir.clone();
     let completed = proxy.clone();
-    let (writer, mut snapshots) = mpsc::unbounded_channel::<(Value, bool)>();
+    let (writer, mut snapshots) = mpsc::unbounded_channel::<(Value, bool, u64)>();
     runtime.spawn(async move {
         while let Some(mut snapshot) = snapshots.recv().await {
             while !snapshot.1 {
@@ -175,11 +175,14 @@ fn launch(check: bool) -> Result<()> {
                 }
             }
             let dir = save_to.clone();
-            let (state, quit) = snapshot;
+            let (state, quit, revision) = snapshot;
             let result = tokio::task::spawn_blocking(move || storage::save(&dir, &state))
                 .await
                 .unwrap_or_else(|_| Err("Unable to save this workspace.".into()));
-            if completed.send_event(Action::Saved(result, quit)).is_err() {
+            if completed
+                .send_event(Action::Saved(result, quit, revision))
+                .is_err()
+            {
                 break;
             }
         }
@@ -292,14 +295,14 @@ fn launch(check: bool) -> Result<()> {
                     send(json!({"type":"done","id":id,"error":result.err()}));
                 }
             }
-            Event::UserEvent(Action::Saved(result, true)) if check => {
+            Event::UserEvent(Action::Saved(result, true, _)) if check => {
                 let valid =
                     result.is_ok() && storage::read(&dir).is_ok_and(|v| v == smoke_snapshot());
                 std::process::exit(if valid { 0 } else { 4 });
             }
-            Event::UserEvent(Action::Saved(result, quit)) => match result {
-                Ok(()) => send(json!({"type":"saved","quit":quit})),
-                Err(error) => send(json!({"type":"storageError","error":error,"quit":quit})),
+            Event::UserEvent(Action::Saved(result, quit, revision)) => match result {
+                Ok(()) => send(json!({"type":"saved","quit":quit,"revision":revision})),
+                Err(error) => send(json!({"type":"storageError","error":error,"quit":quit,"revision":revision})),
             },
             Event::UserEvent(Action::Receive(raw)) => {
                 let Ok(mut msg) = serde_json::from_str::<Value>(&raw) else {
@@ -323,7 +326,7 @@ fn launch(check: bool) -> Result<()> {
                     "testError" if check => std::process::exit(3),
                     "ready" if !ready => {
                         if check {
-                            if writer.send((smoke_snapshot(), true)).is_err() {
+                            if writer.send((smoke_snapshot(), true, 0)).is_err() {
                                 std::process::exit(4);
                             }
                             return;
@@ -395,10 +398,11 @@ fn launch(check: bool) -> Result<()> {
                     }
                     "save" if writable && msg["state"].is_object() => {
                         let quit = msg["quit"] == true;
-                        if writer.send((msg["state"].take(), quit)).is_err() {
+                        let revision=msg["revision"].as_u64().unwrap_or_default();
+                        if writer.send((msg["state"].take(), quit, revision)).is_err() {
                             send(json!({
                                 "type":"storageError","error":"Storage worker unavailable.",
-                                "quit":quit
+                                "quit":quit,"revision":revision
                             }));
                         }
                     }
@@ -414,6 +418,12 @@ fn launch(check: bool) -> Result<()> {
                     "minimize" => window.set_minimized(true),
                     "close" => *control = ControlFlow::Exit,
                     "forget" => engine.forget(id),
+                    "spend" => {
+                        if let Some(job)=jobs.get(id){
+                            let reason=msg["reason"].as_str().unwrap_or_default().to_owned();
+                            let _=job.decisions.try_send(Decision::Spend(reason));
+                        }
+                    }
                     "approve" => {
                         if let Some(job) = jobs.get(id) {
                             let token = msg["token"].as_u64().unwrap_or_default() as usize;

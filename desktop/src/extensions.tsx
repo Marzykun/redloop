@@ -1,6 +1,21 @@
 import { Blocks, Check, Copy, Eye, Globe, Monitor, ShieldCheck } from 'lucide-preact'
 import { IconButton, Switch } from './common'
-import { copy, draw, post, ui } from './store'
+import { copy, draw, post, ui, running, pluginOn, project, settings, type Plugin } from './store'
+
+const plugins: [Plugin, string, string][] = [
+  ['delegation', 'Subagents', 'List enabled models and ask one to review a task with approval.'],
+  [
+    'inspection',
+    'Evidence inspection',
+    'Request an offline analysis of linked evidence. Review the excerpt before sharing.',
+  ],
+  ['browser', 'Browser excerpts', 'Read approved text from a tab you explicitly link.'],
+  [
+    'research',
+    'Public research',
+    'Allow public Crossref and OSV lookups. Model requests require approval.',
+  ],
+]
 
 export function Extensions() {
   const { enabled, origin, connected, directory, error, researchBrowser } = ui.browser
@@ -14,6 +29,38 @@ export function Extensions() {
           Per-tab access
         </span>
       </div>
+      <h2>Plugin manager</h2>
+      <p class="intro">
+        Reviewed built-ins for all projects. Changes apply to the next request and can change prompt
+        caching. Local-only projects block public research and browser excerpts.
+      </p>
+      <div class="settings-list">
+        {plugins.map(([id, title, desc]) => (
+          <div class="setting-row" key={id}>
+            <div class="grow">
+              <strong>{title}</strong>
+              <p>{desc}</p>
+            </div>
+            <Switch
+              label={title + ' plugin'}
+              value={pluginOn(id)}
+              disabled={running() || (project().localOnly && (id === 'browser' || id === 'research'))}
+              onChange={(on) => {
+                if (running()) return
+                settings.disabledPlugins = on
+                  ? settings.disabledPlugins.filter((x) => x !== id)
+                  : [...settings.disabledPlugins, id]
+                if (id === 'browser' && !on) {
+                  ui.preview = ''
+                  post('tabLink', { enable: false })
+                }
+                draw(true)
+              }}
+            />
+          </div>
+        ))}
+      </div>
+      <h2 class="section-top">Browser connection</h2>
       <p class="intro">
         Connect a browser tab for research. Review each excerpt before sharing it with a model.
       </p>
@@ -37,7 +84,7 @@ export function Extensions() {
           <Switch
             label="Enable browser connection"
             value={enabled}
-            disabled={ui.linking}
+            disabled={ui.linking || (!pluginOn('browser') && !enabled)}
             onChange={(enable) => {
               ui.linking = true
               draw()
@@ -47,7 +94,11 @@ export function Extensions() {
         </div>
         {researchBrowser && (
           <div class="tab-controls">
-            <button class="btn" disabled={!enabled} onClick={() => post('openResearchBrowser')}>
+            <button
+              class="btn"
+              disabled={!enabled || !pluginOn('browser')}
+              onClick={() => post('openResearchBrowser')}
+            >
               <Globe /> Open Redloop Browser
             </button>
             <span class="muted small">Separate profile · Tab Link included</span>
@@ -58,7 +109,7 @@ export function Extensions() {
             {error}
           </p>
         )}
-        {connected && (
+        {connected && pluginOn('browser') && (
           <div class="tab-controls">
             <button
               class="btn"

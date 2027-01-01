@@ -22,7 +22,19 @@ import {
   Trash2,
   Upload,
 } from 'lucide-preact'
-import { cancel, draw, lookup, services, show, ui, type Service, type InspectionId } from './store'
+import {
+  cancel,
+  draw,
+  lookup,
+  services,
+  show,
+  ui,
+  pluginOn,
+  project,
+  openProject,
+  type Service,
+  type InspectionId,
+} from './store'
 import { readText, type Report } from './inspect'
 import { inspect } from './run-inspection'
 import { Options, OutputActions, Switch } from './common'
@@ -508,6 +520,23 @@ export function Tool({ id }: { id: InspectionId }) {
 }
 
 export function Research() {
+  if (!pluginOn('research'))
+    return (
+      <div class="page-body">
+        <h1>Research</h1>
+        <p class="intro">
+          {project().localOnly
+            ? 'Public lookups are unavailable in local-only projects.'
+            : 'Public research is turned off in Extensions.'}
+        </p>
+        <button
+          class="btn"
+          onClick={() => (project().localOnly ? openProject('Overview') : show('extensions'))}
+        >
+          {project().localOnly ? 'Project overview' : 'Manage plugins'}
+        </button>
+      </div>
+    )
   const l = ui.lookup
   const papers = l.service === 'paper_search'
   const setService = (s: Service) => {

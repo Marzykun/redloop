@@ -112,8 +112,13 @@ export async function testWindow({ width = 1280, height = 800, initial = null } 
           queueMicrotask(() =>
             window.redloopEvent(
               window.rejectSave
-                ? { type: 'storageError', error: 'Simulated disk error', quit: msg.quit }
-                : { type: 'saved', quit: msg.quit },
+                ? {
+                    type: 'storageError',
+                    error: 'Simulated disk error',
+                    quit: msg.quit,
+                    revision: msg.revision,
+                  }
+                : { type: 'saved', quit: msg.quit, revision: msg.revision },
             ),
           )
       },

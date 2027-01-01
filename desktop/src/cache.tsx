@@ -5,7 +5,7 @@ import {
   cancel,
   copy,
   currentProbe,
-  db,
+  projectProbes,
   draw,
   modal,
   modelFor,
@@ -27,6 +27,7 @@ import {
   prefixLabel,
 } from './metrics'
 import { available } from './catalog'
+import { permitted } from './store'
 import { CacheNote, speed } from './usage'
 
 function UsageReport({
@@ -177,7 +178,8 @@ export function Cache() {
   const running = currentProbe()
   const sessions = sortedTabs()
   const s = sessions.find((t) => t.id === ui.filter) || active()
-  const probe = db.probes.find((p) => p.id === ui.filter)
+  const probes = projectProbes()
+  const probe = probes.find((p) => p.id === ui.filter)
   const all = ui.filter === 'all'
   const group = ui.filter.startsWith('provider-') ? ui.filter.slice('provider-'.length) : ''
   const multiple = all || !!group
@@ -203,10 +205,12 @@ export function Cache() {
   const followups = probe
     ? undefined
     : perSession.flatMap((rows) => parentFollowups(rows).filter(inGroup))
-  const selectedProvider = profile(ui.probeProvider)
+  const choicesForTest = ui.profiles.filter((p) => permitted(p.id))
+  const testProvider = permitted(ui.probeProvider) ? ui.probeProvider : (choicesForTest[0]?.id ?? '')
+  const selectedProvider = profile(testProvider)
   const context = probe || s
-  const useSelected = !multiple && ui.probeProvider === context.provider && available(context)
-  const probeModel = useSelected ? context.model : modelFor(ui.probeProvider)
+  const useSelected = !multiple && testProvider === context.provider && available(context)
+  const probeModel = useSelected ? context.model : modelFor(testProvider)
   const testRoute = useSelected && context.provider === 'martllm' ? context.martRoute : undefined
   const formatTime = (p: Probe) =>
     p.source === 'cli'
@@ -233,7 +237,7 @@ export function Cache() {
           (t.title || 'New session') + ' · ' + (profile(t.provider)?.name || 'Removed provider'),
         ] as [string, string],
     ),
-    ...db.probes.map(
+    ...probes.map(
       (p) =>
         [p.id, 'Test · ' + (profile(p.provider)?.name || 'Removed provider') + ' · ' + formatTime(p)] as [
           string,
@@ -300,8 +304,8 @@ export function Cache() {
         <Options
           label="Test provider"
           disabled={!!running}
-          value={ui.probeProvider}
-          options={ui.profiles.map((p) => [p.id, p.name])}
+          value={testProvider}
+          options={choicesForTest.map((p) => [p.id, p.name])}
           onChange={(id) => {
             ui.probeProvider = id
             draw()
@@ -328,7 +332,7 @@ export function Cache() {
             onClick={() =>
               modal({
                 kind: 'probe',
-                provider: ui.probeProvider,
+                provider: testProvider,
                 model: probeModel,
                 martRoute: testRoute,
                 turns: ui.probeTurns,
@@ -364,7 +368,7 @@ export function Cache() {
             : 'No provider key detected. Refresh in Settings.'}
         </p>
       )}
-      {db.probes.length > 0 && (
+      {probes.length > 0 && (
         <>
           <div class="line-row section-top">
             <h2 class="grow">Test history</h2>
@@ -374,7 +378,7 @@ export function Cache() {
             </button>
           </div>
           <div class="history">
-            {db.probes.map((p) => (
+            {probes.map((p) => (
               <button
                 key={p.id}
                 title={cacheSummary(p.usage).label}

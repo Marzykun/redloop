@@ -1,6 +1,17 @@
 import { ChevronRight, Plus, RefreshCcw, Trash2 } from 'lucide-preact'
 import { ProviderSettings } from './models'
-import { active, draw, editProvider, modal, post, running, settings, ui } from './store'
+import {
+  active,
+  draw,
+  editProvider,
+  modal,
+  post,
+  running,
+  settings,
+  ui,
+  openProject,
+  project,
+} from './store'
 import { Options, Switch } from './common'
 
 const shortcuts = [
@@ -21,7 +32,7 @@ export function Settings() {
     <div class="page-body">
       <div class="page-heading">
         <h1>Settings</h1>
-        <span class="small muted mono">Redloop 0.4.2</span>
+        <span class="small muted mono">Redloop 0.5.0</span>
       </div>
       <div class="line-row section-top">
         <h2 class="grow">Model providers</h2>
@@ -47,6 +58,14 @@ export function Settings() {
         Choose provider and model <ChevronRight />
       </button>
       <h2 class="section-top">API costs</h2>
+      <div class="line-row wrap">
+        <button class="inline" onClick={() => openProject('Overview')}>
+          Daily limits · {project().name} <ChevronRight />
+        </button>
+        <button class="inline" onClick={() => openProject('Models')}>
+          Compare models and connect local servers <ChevronRight />
+        </button>
+      </div>
       <div class="settings-list">
         <div class="setting-row">
           <div class="grow">

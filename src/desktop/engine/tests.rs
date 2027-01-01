@@ -185,7 +185,7 @@ async fn invalid_inputs_rejected_before_request() {
     });
     assert!(engine.chat(&api, &job, mpsc::channel(1).1).await.is_err());
     for count in [0, 1, 9, usize::MAX] {
-        assert!(api.probe(count, true, "").await.is_err());
+        assert!(api.probe(count, true, "", None).await.is_err());
     }
     assert!(
         serde_json::from_value::<Job>(json!({"kind":"chat","root":"https://example.invalid"}))
@@ -211,7 +211,7 @@ async fn subagent_replies_are_isolated_bounded_and_metered() {
         out: &emit,
     };
     assert_eq!(
-        tools::worker_reply(&worker, "Only this task", 2048)
+        tools::worker_reply(&worker, "Only this task", 2048, None)
             .await
             .unwrap(),
         "A second opinion"
@@ -504,6 +504,62 @@ async fn direct_reply_only_spends_one_worker_call_without_changing_parent_histor
 }
 
 #[tokio::test]
+async fn budget_and_plugin_checks_precede_transport() {
+    let engine = Engine::new().unwrap();
+    let mut job = model_job();
+    job.research = false;
+    job.stream = false;
+    job.assist = true;
+    job.metered = true;
+    job.budget.output = 1024;
+    job.disabled.insert("delegation".into());
+    job.disabled.insert("browser".into());
+    let (root, capture) = fixture(vec![response(json!({"role":"assistant","content":"ok"}))]);
+    let (tx, rx) = mpsc::channel(2);
+    let emit: Emit = Arc::new(move |e| {
+        if e["type"] == "reserve" {
+            assert_eq!(e["output"], 1024);
+            assert!(e["input"].as_u64().unwrap() > 256);
+            assert!(!e.to_string().contains("publication"));
+            tx.try_send(Decision::Spend("ok".into())).unwrap();
+        }
+    });
+    let api = Api {
+        provider: "sable",
+        root: &root,
+        key: "synthetic-test-only",
+        model: "parent",
+        http: &engine.http,
+        out: &emit,
+    };
+    engine.chat(&api, &job, rx).await.unwrap();
+    let req = &capture.join().unwrap()[0];
+    let tools = req["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0]["function"]["name"], "inspect_evidence");
+    let (tx, rx) = mpsc::channel(1);
+    tx.try_send(Decision::Spend("limit".into())).unwrap();
+    let quiet: Emit = Arc::new(|_| {});
+    let denied = Api { out: &quiet, ..api };
+    assert!(
+        engine
+            .chat(&denied, &job, rx)
+            .await
+            .unwrap_err()
+            .contains("daily budget")
+    );
+    job.local_only = true;
+    job.provider = "sable".into();
+    assert!(
+        engine
+            .run(job, quiet, mpsc::channel(1).1)
+            .await
+            .unwrap_err()
+            .contains("loopback")
+    );
+}
+
+#[tokio::test]
 async fn budget_stops_before_an_unusable_tool_call_and_limits_output() {
     let engine = Engine::new().unwrap();
     let mut job = model_job();
@@ -741,7 +797,7 @@ async fn streaming_probe_reuses_messages_and_keeps_earlier_read_counters() {
     ] {
         assert!(api.apply_route(&mut req, invalid).is_err());
     }
-    api.probe(2, true, "venice").await.unwrap();
+    api.probe(2, true, "venice", None).await.unwrap();
     let captured = capture.join().unwrap();
     for req in &captured {
         assert_eq!(req["stream"], true);

@@ -1,4 +1,6 @@
 import { evidence, processEvidence } from './evidence'
+import { createProject, ledger, reserveCost, type Project, type Note } from './project-data'
+import { estimate } from './metrics'
 import {
   acceptCatalog,
   available,
@@ -12,7 +14,16 @@ import {
   type Model,
   type Route,
 } from './catalog'
-export type Page = 'chat' | 'tools' | 'research' | 'cache' | 'settings' | 'extensions'
+export type Page = 'chat' | 'tools' | 'research' | 'cache' | 'settings' | 'extensions' | 'projects'
+export type Plugin = 'delegation' | 'inspection' | 'browser' | 'research'
+export type WorkerTask = {
+  provider: string
+  model: string
+  task: string
+  at: number
+  state: 'Running' | 'Complete' | 'Denied' | 'Stopped' | 'Failed'
+  usage?: Usage
+}
 export type InspectionId =
   'redact' | 'sarif' | 'sbom' | 'hash' | 'headers' | 'find' | 'timeline' | 'defang' | 'cvss'
 export type ToolId = InspectionId | 'decepticon'
@@ -66,6 +77,7 @@ type Run = {
   wallMs?: number
 }
 export type Turn = Run & {
+  workers?: WorkerTask[]
   direct?: Route
   prompt: string
   text: string
@@ -75,6 +87,7 @@ export type Turn = Run & {
   thinkingMs?: number
 }
 export type Session = {
+  project?: string
   id: string
   title: string
   pinned: boolean
@@ -93,6 +106,7 @@ export type Session = {
   turns: Turn[]
 }
 export type Probe = Run & {
+  project?: string
   provider: string
   model: string
   turns: number
@@ -101,6 +115,9 @@ export type Probe = Run & {
   martRoute?: string
 }
 type Settings = {
+  disabledPlugins: Plugin[]
+  dailyLimit: number
+  daily?: Project['ledger']
   theme: 'dark' | 'light' | 'system'
   motion: boolean
   stream: boolean
@@ -116,16 +133,30 @@ type Settings = {
   favorites: Route[]
   collapsed: boolean
 }
-type Workspace = { version: 1; tabs: Session[]; active: string; probes: Probe[]; settings: Settings }
+type Workspace = {
+  version: 1
+  tabs: Session[]
+  active: string
+  probes: Probe[]
+  settings: Settings
+  projects: Project[]
+  current: string
+}
 type Modal =
   | { kind: 'palette' }
-  | { kind: 'provider'; action: 'add' | 'rotate' | 'remove'; id?: string }
+  | {
+      kind: 'provider'
+      action: 'add' | 'rotate' | 'remove'
+      id?: string
+      preset?: { name: string; base: string }
+    }
   | { kind: 'prices'; route: Route }
   | { kind: 'rename' | 'delete'; id: string }
   | { kind: 'close' | 'clear' | 'clearTests' | 'unsaved' }
   | { kind: 'model'; id: string }
   | { kind: 'probe'; provider: string; model: string; turns: number; martRoute?: string }
 type Incoming =
+  | { type: 'reserve'; id: string; provider: string; model: string; input: number; output: number }
   | { type: 'providerChanged'; id?: string; profiles?: Profile[]; error?: string }
   | {
       type: 'boot'
@@ -142,8 +173,8 @@ type Incoming =
   | { type: 'inspect'; id: string; token: number; args: Record<string, unknown> }
   | { type: 'window'; maximized: boolean }
   | { type: 'requestClose' }
-  | { type: 'storageError'; error: string; quit?: boolean }
-  | { type: 'saved'; quit: boolean }
+  | { type: 'storageError'; error: string; quit?: boolean; revision: number }
+  | { type: 'saved'; quit: boolean; revision: number }
   | { type: 'phase'; id: string; phase: Activity }
   | { type: 'delta' | 'result'; id: string; text: string }
   | { type: 'usage'; id: string; usage: Usage }
@@ -161,6 +192,7 @@ declare global {
 const uid = () => crypto.randomUUID()
 export const newRun = (): Run => ({ id: uid(), at: Date.now(), usage: [], phase: 'waiting' })
 export const labels: Record<Page, string> = {
+  projects: 'Projects',
   chat: 'Sessions',
   tools: 'Security tools',
   research: 'Research',
@@ -177,6 +209,8 @@ export const services: Record<ToolName, string> = {
   list_models: 'Enabled models',
 }
 export const settings: Settings = {
+  disabledPlugins: [],
+  dailyLimit: 0,
   theme: 'dark',
   motion: true,
   stream: true,
@@ -192,12 +226,44 @@ export const settings: Settings = {
   favorites: [],
   collapsed: false,
 }
-export const db: Workspace = { version: 1, tabs: [], active: '', probes: [], settings }
+export const db: Workspace = {
+  version: 1,
+  tabs: [],
+  active: '',
+  probes: [],
+  settings,
+  projects: [createProject('default', 'Personal')],
+  current: 'default',
+}
+export const project = () => db.projects.find((p) => p.id === db.current)!
+export const inProject = (item: { project?: string }) => (item.project ?? 'default') === db.current
+export const projectProbes = () => db.probes.filter(inProject)
+export const pluginOn = (name: Plugin) =>
+  !settings.disabledPlugins.includes(name) &&
+  (!project().localOnly || !['research', 'browser'].includes(name))
+export function localProvider(id: string) {
+  const p = profile(id)
+  if (!p?.custom) return false
+  try {
+    return /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(new URL(p.base).hostname)
+  } catch {
+    return false
+  }
+}
+export const permitted = (id: string) => !project().localOnly || localProvider(id)
+export const limitsOn = () => settings.dailyLimit > 0 || project().limit > 0
+export function globalLedger() {
+  const current = ledger(project())
+  if (settings.daily?.day !== current.day) settings.daily = { day: current.day, spent: 0, unknown: 0 }
+  return settings.daily
+}
 export const ui = {
   ready: false,
   check: false,
   maximized: false,
   page: 'chat' as Page,
+  projectPage: 'Overview' as 'Overview' | 'Models' | 'Memory' | 'Agents' | 'Report',
+  noteDraft: null as Note | null,
   tool: null as ToolId | null,
   modal: null as Modal | null,
   profiles: [] as Profile[],
@@ -225,16 +291,22 @@ export const priceKey = (r: Route) => r.provider + '/' + r.model
 export const economy = (s: Session) => s.economy ?? settings.economy
 export const directReply = (s: Session) => s.directReply ?? settings.directReplies
 export const smallBudget = { output: 1024, worker: 384, rounds: 3, workers: 1 }
-export function editProvider(action: 'add' | 'rotate' | 'remove', id?: string) {
+export function editProvider(
+  action: 'add' | 'rotate' | 'remove',
+  id?: string,
+  preset?: { name: string; base: string },
+) {
   ui.providerError = ''
-  modal({ kind: 'provider', action, id })
+  modal({ kind: 'provider', action, id, preset })
 }
 export const pending = (s: Session) => (s.turns.at(-1)?.phase ? s.turns.at(-1) : undefined)
 export const currentProbe = () => db.probes.find((p) => p.phase)
 export const matchingProbe = (s: Session) =>
-  db.probes.find((p) => p.provider === s.provider && p.model === s.model && p.martRoute === s.martRoute)
+  projectProbes().find(
+    (p) => p.provider === s.provider && p.model === s.model && p.martRoute === s.martRoute,
+  )
 export const sortedTabs = () =>
-  db.tabs.slice().sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.at - a.at)
+  db.tabs.filter(inProject).sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.at - a.at)
 export const finished = (t: Turn) => !t.phase && !t.cancelled && !t.error
 export const running = () => db.tabs.some(pending) || !!ui.lookup.id || !!currentProbe()
 export const bytes = (s: string) => new TextEncoder().encode(s).length
@@ -258,6 +330,7 @@ export function draw(save = false) {
     saveTimer = window.setTimeout(flush, 500)
   }
 }
+let revision = 0
 function flush(quit = false) {
   clearTimeout(saveTimer)
   if (ui.locked || !ui.ready) return
@@ -265,9 +338,9 @@ function flush(quit = false) {
   const state: Workspace = {
     ...db,
     tabs,
-    active: tabs.some((t) => t.id === db.active) ? db.active : tabs[0]?.id || '',
+    active: tabs.some((t) => t.id === db.active) ? db.active : tabs.find(inProject)?.id || '',
   }
-  const encoded = JSON.stringify({ op: 'save', state, quit }, (key, value) =>
+  const encoded = JSON.stringify({ op: 'save', state, quit, revision: ++revision }, (key, value) =>
     key === 'approval' || key === 'startedThinking' ? undefined : value,
   )
   if (bytes(encoded) > 31 * 1024 * 1024) {
@@ -341,13 +414,15 @@ export function show(page: Page, tool: ToolId | null = null) {
   if (page === 'chat') focusDraft()
 }
 export function selectTab(id: string) {
-  if (!db.tabs.some((t) => t.id === id)) return
+  if (!db.tabs.some((t) => t.id === id && inProject(t))) return
   db.active = id
   draw(true)
   show('chat')
 }
 function blank(id: string, privateMode: boolean): Session {
+  if (!permitted(id)) id = ui.profiles.find((p) => localProvider(p.id))?.id ?? id
   return {
+    project: db.current,
     id: uid(),
     at: Date.now(),
     title: '',
@@ -366,6 +441,53 @@ export function newSession(provider = settings.provider, privateMode = settings.
   db.tabs.unshift(s)
   selectTab(s.id)
   return s
+}
+export function openProject(page: typeof ui.projectPage) {
+  ui.projectPage = page
+  show('projects')
+}
+function clearScratch() {
+  ui.scratchKey++
+  ui.noteDraft = null
+  ui.lookup = { service: 'paper_search', query: '', text: '', error: '', id: '' }
+  ui.filter = ''
+  ui.preview = ''
+}
+export function switchProject(id: string) {
+  if (running()) return notify('Finish active requests before switching projects.')
+  const next = db.projects.find((p) => p.id === id)
+  if (!next || id === db.current) return
+  if (active() && !active().private) project().last = db.active
+  clearScratch()
+  if (ui.browser.enabled) post('tabLink', { enable: false })
+  db.current = id
+  const tabs = sortedTabs()
+  const s = tabs.find((t) => t.id === next.last) ?? tabs[0] ?? newSession()
+  db.active = s.id
+  ui.probeProvider = s.provider
+  openProject('Overview')
+  draw(true)
+}
+export function saveNote(note: Note) {
+  if (
+    !note.title.trim() ||
+    !note.text.trim() ||
+    bytes(note.text) > 65536 ||
+    note.source.length > 500 ||
+    note.title.length > 120
+  )
+    return notify('Add a title and up to 64 KiB of text.')
+  const p = project()
+  const others = p.notes.filter((n) => n.id !== note.id)
+  if (
+    others.length >= 200 ||
+    others.reduce((n, x) => n + bytes(x.text), bytes(note.text)) > 2 * 1024 * 1024
+  )
+    return notify('This project holds up to 200 notes and 2 MiB of text.')
+  p.notes = [{ ...note, title: note.title.trim(), at: Date.now() }, ...others]
+  ui.noteDraft = null
+  draw(true)
+  notify('Saved in ' + p.name)
 }
 export function reuseSetup(s: Session) {
   if (!available(s)) return notify('Enable this model first.')
@@ -393,16 +515,19 @@ export function removeTab(s: Session) {
 }
 export function clearHistory() {
   if (running()) return notify('Stop active requests before clearing history.')
-  for (const s of db.tabs) post('forget', { id: s.id })
-  evidence.clear()
-  db.tabs = []
-  db.probes = []
-  ui.scratchKey++
-  ui.lookup = { service: 'paper_search', query: '', text: '', error: '', id: '' }
+  for (const s of sortedTabs()) {
+    post('forget', { id: s.id })
+    evidence.delete(s.id)
+  }
+  db.tabs = db.tabs.filter((t) => !inProject(t))
+  db.probes = db.probes.filter((t) => !inProject(t))
+  Object.assign(project(), { notes: [], summary: '', actions: '', last: undefined })
+  clearScratch()
   newSession()
   flush()
 }
 export function chooseModel(s: Session, id: string, model: string) {
+  if (!permitted(id)) return notify('This project allows local models only.')
   const p = profile(id)
   if (!p || !available({ provider: id, model })) return notify('Enable this model in Settings first.')
   const value = model.trim() || p.model
@@ -433,11 +558,83 @@ export function addDraft(value: string) {
   draw(true)
   notify('Added to draft. Review before sending.')
 }
+function jobPolicy() {
+  const disabled = (['browser', 'inspection', 'delegation', 'research'] as Plugin[]).filter(
+    (name) => !pluginOn(name),
+  )
+  return { metered: limitsOn(), localOnly: project().localOnly, disabled }
+}
+export function rateFor(provider?: string, model?: string) {
+  if (!provider || !model) return undefined
+  return (
+    settings.prices[provider + '/' + model] ??
+    (localProvider(provider) && profile(provider)?.keyless
+      ? { input: 0, cached: 0, output: 0 }
+      : undefined)
+  )
+}
+// A native job makes one request at a time. Reserve synchronously before
+// releasing each call, including nested worker calls and diagnostic turns.
+const holds = new Map<string, { amount: number; prices: Prices; day: string; waiting?: number }>()
+// The writer may coalesce several snapshots. A newer one includes all outstanding reservations.
+function confirmReservations(saved: number, ok: boolean) {
+  for (const [id, hold] of holds) {
+    if (!hold.waiting || !(saved >= hold.waiting)) continue
+    delete hold.waiting
+    if (!ok) {
+      holds.delete(id)
+      for (const counter of [ledger(project()), globalLedger()])
+        if (counter.day === hold.day) counter.spent = Math.max(0, counter.spent - hold.amount)
+    }
+    post('spend', { id, reason: ok ? 'ok' : 'storage' })
+  }
+}
+function authorizeSpend(e: Extract<Incoming, { type: 'reserve' }>) {
+  const p = project(),
+    local = ledger(p),
+    global = globalLedger()
+  const prices = rateFor(e.provider, e.model)
+  const amount = reserveCost(prices, e.input, e.output)
+  const fail = (reason: string) => post('spend', { id: e.id, reason })
+  if (ui.locked || ui.storageError || ui.closing || holds.has(e.id)) return fail('storage')
+  if (!prices || amount == null) return fail('rates')
+  if (
+    (p.limit && local.spent + amount > p.limit) ||
+    (settings.dailyLimit && global.spent + amount > settings.dailyLimit)
+  )
+    return fail('limit')
+  holds.set(e.id, { amount, prices, day: local.day, waiting: revision + 1 })
+  local.spent += amount
+  global.spent += amount
+  flush()
+  if (ui.storageError) {
+    holds.delete(e.id)
+    local.spent -= amount
+    global.spent -= amount
+    return fail('storage')
+  }
+}
+function settle(id: string, row: Usage) {
+  const hold = holds.get(id)
+  holds.delete(id)
+  const cost = estimate([row], {})?.total
+  for (const counter of [ledger(project()), globalLedger()]) {
+    if (cost == null) {
+      counter.unknown++
+      continue
+    }
+    const held = hold?.day === counter.day ? hold.amount : 0
+    counter.spent = Math.max(0, counter.spent - held + cost)
+  }
+}
 export function submit(s: Session) {
+  if (!inProject(s) || !permitted(s.provider)) return notify('Choose a model for this project first.')
   const prompt = s.draft.trim()
   if (!prompt || pending(s)) return
   if (bytes(prompt) > maxMessage) return notify('Shorten the message to 256 KiB or less.')
   const mention = exactMention(prompt)
+  if (mention && (!pluginOn('delegation') || !permitted(mention.target.provider)))
+    return notify('This subagent is disabled in the current project.')
   if (!available(s) && !(mention && directReply(s) && profile(s.provider)))
     return modal({ kind: 'model', id: s.id })
   if (prompt.startsWith('@') && !mention)
@@ -469,16 +666,23 @@ export function submit(s: Session) {
     direct: direct ? mention?.target : undefined,
   }
   const job = {
+    ...jobPolicy(),
     id: turn.id,
     tab: s.id,
     kind: 'chat',
     provider: s.provider,
     model: s.model,
     stream: settings.stream,
-    research: !direct && s.research,
+    research: !direct && s.research && pluginOn('research'),
     assist: !direct && !!s.assist,
-    evidence: !direct && evidence.has(s.id),
-    routes: direct && mention ? [mention.target] : s.assist || mention ? routes() : [],
+    evidence: !direct && pluginOn('inspection') && evidence.has(s.id),
+    routes: !pluginOn('delegation')
+      ? []
+      : direct && mention
+        ? [mention.target]
+        : s.assist || mention
+          ? routes()
+          : [],
     delegate: mention?.target,
     direct,
     martRoute: !direct && s.provider === 'martllm' ? s.martRoute : undefined,
@@ -509,6 +713,17 @@ export function decide(turn: Turn, allow: boolean) {
     allow = false
     notify('Subagent skipped because this model is disabled.')
   }
+  if (turn.approval.name === 'delegate_task') {
+    const { provider, model, task } = turn.approval.args
+    allow = allow && pluginOn('delegation') && permitted(String(provider))
+    ;(turn.workers ??= []).push({
+      provider: String(provider),
+      model: String(model),
+      task: allow ? String(task) : '',
+      at: Date.now(),
+      state: allow ? 'Running' : 'Denied',
+    })
+  }
   post('approve', { id: turn.id, token: turn.approval.token, allow })
   delete turn.approval
   turn.phase = 'waiting'
@@ -517,16 +732,35 @@ export function decide(turn: Turn, allow: boolean) {
 export function startProbe(provider: string, model: string, turns: number, martRoute?: string) {
   if (currentProbe()) return
   if (!available({ provider, model })) return notify('Enable this model in Settings first.')
-  const probe: Probe = { ...newRun(), provider, model, turns, stream: settings.stream, martRoute }
+  if (!permitted(provider)) return notify('Only local tests are enabled for this project.')
+  const probe: Probe = {
+    ...newRun(),
+    project: db.current,
+    provider,
+    model,
+    turns,
+    stream: settings.stream,
+    martRoute,
+  }
   db.probes.unshift(probe)
   ui.filter = probe.id
   show('cache')
   post('start', {
-    job: { id: probe.id, kind: 'probe', provider, model, turns, stream: probe.stream, martRoute },
+    job: {
+      ...jobPolicy(),
+      id: probe.id,
+      kind: 'probe',
+      provider,
+      model,
+      turns,
+      stream: probe.stream,
+      martRoute,
+    },
   })
   draw(true)
 }
 export function lookup() {
+  if (!pluginOn('research')) return notify('Public research is disabled. Check Projects and Extensions.')
   const l = ui.lookup
   if (!l.query.trim() || l.id) return
   l.id = uid()
@@ -554,12 +788,19 @@ function restore(workspace: Workspace | null) {
   }
   if (!workspace) return
   Object.assign(settings, workspace.settings)
+  if (workspace.projects?.length) {
+    db.projects = workspace.projects
+    db.current = db.projects.find((p) => p.id === workspace.current)?.id ?? db.projects[0].id
+  }
   db.tabs = workspace.tabs.filter((t) => !t.private)
   for (const s of db.tabs) s.assist ??= !s.turns.length
   db.probes = workspace.probes
   db.active = workspace.active
   for (const run of [...db.tabs.flatMap((s) => s.turns), ...db.probes]) {
     if (run.phase) {
+      if ('workers' in run)
+        for (const worker of (run as Turn).workers ?? [])
+          if (worker.state === 'Running') worker.state = 'Stopped'
       delete run.phase
       if ('approval' in run) delete run.approval
       run.error = 'Interrupted before completion. No request was retried.'
@@ -576,13 +817,19 @@ function receive(e: Incoming) {
       ui.locked = !!e.error
       restore(e.state)
       if (!profile(settings.provider)) settings.provider = ui.profiles[0].id
-      if (!db.tabs.length) db.tabs.push(blank(settings.provider, settings.privateDefault))
-      if (!active()) db.active = sortedTabs()[0].id
-      ui.probeProvider = settings.provider
+      if (!sortedTabs().length) db.tabs.push(blank(settings.provider, settings.privateDefault))
+      if (!active() || !inProject(active())) db.active = sortedTabs()[0].id
+      ui.probeProvider = active().provider
       ui.ready = true
       renderApp()
       return
     case 'browser':
+      if (e.enabled && !pluginOn('browser')) {
+        post('tabLink', { enable: false })
+        ui.linking = true
+        ui.preview = ''
+        return
+      }
       if (!e.connected || ui.browser.origin !== e.origin) {
         ui.preview = ''
         ui.previewing = false
@@ -592,7 +839,7 @@ function receive(e: Incoming) {
       draw()
       return
     case 'page':
-      if (ui.previewing && ui.page === 'extensions' && ui.browser.connected)
+      if (pluginOn('browser') && ui.previewing && ui.page === 'extensions' && ui.browser.connected)
         ui.preview = e.text || e.error || 'No visible text on this page.'
       ui.previewing = false
       draw()
@@ -649,6 +896,7 @@ function receive(e: Incoming) {
       draw()
       return
     case 'storageError':
+      confirmReservations(e.revision, false)
       ui.storageError = e.error
       if (e.quit) {
         ui.closing = false
@@ -657,6 +905,7 @@ function receive(e: Incoming) {
       draw()
       return
     case 'saved':
+      confirmReservations(e.revision, true)
       if (e.quit) post('close')
       if (ui.storageError) {
         ui.storageError = ''
@@ -688,6 +937,9 @@ function receive(e: Incoming) {
     delete turn.startedThinking
   }
   switch (e.type) {
+    case 'reserve':
+      authorizeSpend(e)
+      break
     case 'phase':
       run.phase = e.phase
       if (turn && e.phase === 'thinking') turn.startedThinking ??= Date.now()
@@ -698,16 +950,21 @@ function receive(e: Incoming) {
         turn.phase = 'answering'
       }
       break
-    case 'usage':
-      run.usage.push({
+    case 'usage': {
+      const usage = {
         ...e.usage,
         at: Date.now(),
-        prices:
-          e.usage.provider && e.usage.model
-            ? settings.prices[priceKey({ provider: e.usage.provider, model: e.usage.model })]
-            : undefined,
-      })
+        prices: holds.get(e.id)?.prices ?? rateFor(e.usage.provider, e.usage.model),
+      }
+      settle(e.id, usage)
+      run.usage.push(usage)
+      const worker = turn?.workers?.findLast((w) => w.state === 'Running')
+      if (usage.agent && worker) {
+        worker.usage = usage
+        worker.state = 'Complete'
+      }
       break
+    }
     case 'check':
       if (run.usage.length) run.usage.at(-1)!.correct = e.correct
       break
@@ -724,6 +981,10 @@ function receive(e: Incoming) {
       }
       break
     case 'done':
+      if (holds.delete(e.id)) notify('Reserved cost retained because usage was not returned.')
+      if (turn)
+        for (const worker of turn.workers ?? [])
+          if (worker.state === 'Running') worker.state = e.cancelled ? 'Stopped' : 'Failed'
       run.wallMs = Math.max(0, Date.now() - run.at)
       delete run.phase
       if (turn) delete turn.approval
@@ -731,7 +992,7 @@ function receive(e: Incoming) {
       run.cancelled = e.cancelled
       break
   }
-  draw(e.type === 'done' || e.type === 'check')
+  draw(e.type === 'done' || e.type === 'check' || e.type === 'usage')
 }
 export function boot(render: () => void) {
   renderApp = render

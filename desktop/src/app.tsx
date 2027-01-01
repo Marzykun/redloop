@@ -4,6 +4,7 @@ import { CircleAlert } from 'lucide-preact'
 import {
   active,
   boot,
+  db,
   draw,
   focusDraft,
   modal,
@@ -27,6 +28,8 @@ import './app.css'
 import './models.css'
 import './agents.css'
 import { Extensions } from './extensions'
+import { Projects } from './projects'
+import './projects.css'
 
 const light = matchMedia('(prefers-color-scheme: light)')
 light.addEventListener('change', () => draw())
@@ -117,7 +120,9 @@ function App() {
         {ui.page === 'chat' && <Chat key={active().id} />}
         {ui.page !== 'chat' && !ui.tool && (
           <div class="scroll-page" key={ui.page}>
-            {ui.page === 'cache' ? (
+            {ui.page === 'projects' ? (
+              <Projects key={db.current} />
+            ) : ui.page === 'cache' ? (
               <Cache />
             ) : ui.page === 'extensions' ? (
               <Extensions />

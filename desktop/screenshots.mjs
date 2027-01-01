@@ -88,7 +88,20 @@ const session = (id, title, pinned = false, turns = []) => ({
 })
 const tabs = [
   session('1', 'Build report comparison', true, [record]),
-  session('2', 'Release checklist', true),
+  {
+    ...session('2', 'Release checklist', true, [
+      turn(
+        'checklist',
+        'Summarize the review.',
+        'Verify both changes before shipping.',
+        [usage(1200, 0, 84, 1550, 0, 20000, true), usage(1750, 1024, 64, 1250, 0, 17000, true)].map(
+          (u) => ({ ...u, agent: false }),
+        ),
+      ),
+    ]),
+    provider: 'martllm',
+    model: worker,
+  },
   session('3', 'Incident timeline'),
   session('4', 'Log redaction review'),
   session('5', 'Dependency inventory'),
@@ -125,7 +138,41 @@ const settings = {
     },
   },
 }
-const initial = { version: 1, tabs, active: '1', settings, probes: [] }
+const project = {
+  id: 'default',
+  name: 'Release review',
+  limit: 3,
+  localOnly: false,
+  summary: 'Two new findings need review before the next release.',
+  actions: 'Remove request bodies from logs and add a size check before reading imports.',
+  notes: [
+    {
+      id: 'n1',
+      title: 'Request logging',
+      text: 'The audit logger receives the full request body. Keep only the request ID and add a regression test with synthetic fields.',
+      source: 'Build 128 · src/audit.rs, line 86',
+      at: now,
+      include: true,
+    },
+    {
+      id: 'n2',
+      title: 'Import size limit',
+      text: 'The importer reads the entire input before checking its length. Enforce a limit at the reader boundary.',
+      source: 'Build 128 · src/import.rs, line 34',
+      at: now,
+      include: true,
+    },
+  ],
+}
+const initial = {
+  version: 1,
+  tabs,
+  active: '1',
+  settings,
+  probes: [],
+  projects: [project],
+  current: 'default',
+}
 const { page, browser, errors } = await testWindow({ width: 1360, height: 880, initial })
 const click = (name) => page.getByRole('button', { name, exact: true }).click()
 const frame = () =>
@@ -205,9 +252,16 @@ try {
     .fill('@MartLLM/' + worker + ' List three checks for a safe dependency update.')
   await page.getByRole('button', { name: 'Direct · 1 call' }).waitFor()
   await save('direct')
+  await click('Projects')
+  await page.setViewportSize({ width: 1360, height: 1000 })
+  await save('projects')
+  await click('Memory')
+  await save('memory')
+  await click('Models')
+  await save('recommendations')
   assert.equal(await page.evaluate(() => window.requests.filter((item) => item.op === 'start').length), 0)
   assert.deepEqual(errors, [])
-  console.log('Captured twelve views with synthetic data only.')
+  console.log('Captured fifteen views with synthetic data only.')
 } finally {
   await browser.close()
 }

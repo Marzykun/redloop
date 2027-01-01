@@ -49,6 +49,9 @@ import {
   modal,
   notify,
   pending,
+  pluginOn,
+  openProject,
+  ui,
   profile,
   services,
   show,
@@ -314,6 +317,33 @@ function Exchange({ turn, s }: { turn: Turn; s: Session }) {
                 <Copy />
               </IconButton>
             )}
+            {finished(turn) && turn.text && !s.private && (
+              <IconButton
+                label="Save answer to project memory"
+                onClick={() => {
+                  if (ui.noteDraft) {
+                    openProject('Memory')
+                    return notify('Save or cancel the unfinished note first.')
+                  }
+                  ui.noteDraft = {
+                    id: crypto.randomUUID(),
+                    title: (s.title || 'Chat note').slice(0, 120),
+                    source:
+                      (p?.name || 'Model') +
+                      ' / ' +
+                      author.model +
+                      ' · ' +
+                      new Date(turn.at).toLocaleString(),
+                    text: turn.text,
+                    at: Date.now(),
+                    include: false,
+                  }
+                  openProject('Memory')
+                }}
+              >
+                <BookOpen />
+              </IconButton>
+            )}
             <ExchangeUsage turn={turn} s={s} />
           </div>
         )}
@@ -401,7 +431,8 @@ function Composer({ s }: { s: Session }) {
   const [agentQuery, filter] = useState('')
   const prefix = s.draft.match(/^@([A-Za-z0-9_-]+)\/(\S+)\s/)
   const directed = prefix && available({ provider: routeId(prefix[1]), model: prefix[2] })
-  const suggest = inserting || (!dismissed && s.draft.startsWith('@') && !directed)
+  const suggest =
+    pluginOn('delegation') && (inserting || (!dismissed && s.draft.startsWith('@') && !directed))
   const query = inserting ? agentQuery : s.draft.slice(1).trim()
   const matches = suggest ? routes(query) : []
   // Pin the favorites, then interleave providers on an empty search.
@@ -676,10 +707,15 @@ function Composer({ s }: { s: Session }) {
             if (f) attach(f)
           }}
         />
-        <IconButton label="Choose subagent (@)" active={!!directed || suggest} onClick={addAgent}>
+        <IconButton
+          label="Choose subagent (@)"
+          disabled={!pluginOn('delegation')}
+          active={!!directed || suggest}
+          onClick={addAgent}
+        >
           <AtSign />
         </IconButton>
-        {toolsOn && (
+        {toolsOn && pluginOn('inspection') && (
           <IconButton
             label="Link local evidence for tools"
             disabled={!!current}
@@ -738,10 +774,10 @@ function Composer({ s }: { s: Session }) {
           <span>Tools</span>
         </button>
         <button
-          class={'research-mode' + (toolsOk && s.research ? ' on' : '')}
+          class={'research-mode' + (toolsOk && s.research && pluginOn('research') ? ' on' : '')}
           aria-label="Research tools"
-          aria-pressed={toolsOk && s.research}
-          disabled={!toolsOk}
+          aria-pressed={toolsOk && s.research && pluginOn('research')}
+          disabled={!toolsOk || !pluginOn('research')}
           title={
             locked
               ? 'Tool selection stays fixed for cache reuse. Start a new session to change it.'
@@ -754,7 +790,7 @@ function Composer({ s }: { s: Session }) {
           }}
         >
           <Globe />
-          <span>{toolsOk && s.research ? 'Research on' : 'Research'}</span>
+          <span>{toolsOk && s.research && pluginOn('research') ? 'Research on' : 'Research'}</span>
         </button>
         {current ? (
           <IconButton label="Stop request" extra="send stop" onClick={() => cancel(current.id)}>

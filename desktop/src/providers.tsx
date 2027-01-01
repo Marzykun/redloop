@@ -3,7 +3,15 @@ import { Dialog } from './common'
 import { displayRoute, type Route } from './catalog'
 import { draw, modal, notify, post, priceKey, profile, running, settings, ui } from './store'
 
-export function ProviderDialog({ action, id }: { action: 'add' | 'rotate' | 'remove'; id?: string }) {
+export function ProviderDialog({
+  action,
+  id,
+  preset,
+}: {
+  action: 'add' | 'rotate' | 'remove'
+  id?: string
+  preset?: { name: string; base: string }
+}) {
   const p = id ? profile(id) : null
   const remove = action === 'remove'
   const add = action === 'add'
@@ -51,6 +59,7 @@ export function ProviderDialog({ action, id }: { action: 'add' | 'rotate' | 'rem
                 class="field"
                 required
                 name="providerName"
+                defaultValue={preset?.name}
                 data-first
                 placeholder="MyProvider"
                 maxLength={32}
@@ -66,6 +75,8 @@ export function ProviderDialog({ action, id }: { action: 'add' | 'rotate' | 'rem
                 class="field mono"
                 required
                 name="base"
+                defaultValue={preset?.base}
+                readOnly={!!preset}
                 type="url"
                 placeholder="https://api.example.com/v1"
                 maxLength={1024}

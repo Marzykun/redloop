@@ -1,4 +1,4 @@
-import { draw, post, profile, settings, ui } from './store'
+import { draw, post, profile, settings, ui, permitted } from './store'
 
 export type Model = {
   id: string
@@ -35,7 +35,11 @@ export function enabled(id: string): Model[] {
   return models(id).filter((m) => !skip.has(m.id))
 }
 export function available(r: Route) {
-  return !!profile(r.provider)?.configured && enabled(r.provider).some((m) => m.id === r.model)
+  return (
+    permitted(r.provider) &&
+    !!profile(r.provider)?.configured &&
+    enabled(r.provider).some((m) => m.id === r.model)
+  )
 }
 export function supportsTools(r: Route) {
   return models(r.provider).find((m) => m.id === r.model)?.tools !== false
@@ -58,7 +62,7 @@ export function setVisible(id: string, values: string[], on: boolean) {
   draw(true)
 }
 export function loadModels(id: string, force = false) {
-  if (!profile(id)?.configured || loading.has(id) || ui.check) return
+  if (!permitted(id) || !profile(id)?.configured || loading.has(id) || ui.check) return
   const cache = settings.catalogs[id]
   if (!force && cache && Date.now() - cache.at < 6 * 60 * 60 * 1000) return
   errors.delete(id)
@@ -97,7 +101,7 @@ export function matches(r: Route, query: string, meta?: Model) {
 }
 export function routes(query = ''): Route[] {
   return ui.profiles
-    .filter((p) => p.configured)
+    .filter((p) => p.configured && permitted(p.id))
     .flatMap((p) =>
       enabled(p.id).flatMap((m) => {
         const row = { provider: p.id, model: m.id }

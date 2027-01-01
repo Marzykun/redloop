@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Copy,
   Database,
+  FolderKanban,
   Ellipsis,
   EyeOff,
   KeyRound,
@@ -37,6 +38,9 @@ import {
   notify,
   pending,
   post,
+  project,
+  inProject,
+  openProject,
   profile,
   removeTab,
   requestClose,
@@ -55,6 +59,7 @@ import { PricesDialog, ProviderDialog } from './providers'
 import { SessionMeter } from './usage'
 
 const navItems = [
+  { page: 'projects', icon: FolderKanban },
   { page: 'tools', icon: ShieldCheck },
   { page: 'research', icon: BookOpen },
   { page: 'cache', icon: Database },
@@ -204,7 +209,8 @@ export function Sidebar() {
             onClick={() => show(page)}
           >
             <Icon />
-            <span class="nav-copy">{labels[page]}</span>
+            <span class="nav-copy clip">{page === 'projects' ? project().name : labels[page]}</span>
+            {page === 'projects' && <kbd>{project().localOnly ? 'Local' : 'Projects'}</kbd>}
             {((page === 'research' && ui.lookup.id) ||
               (page === 'cache' && db.probes.some((p) => p.phase))) && <span class="spinner" />}
           </button>
@@ -212,7 +218,7 @@ export function Sidebar() {
       </nav>
       <div class="sessions-heading">
         <span class="nav-copy">Sessions</span>
-        <span class="count nav-copy">{db.tabs.length}</span>
+        <span class="count nav-copy">{sortedTabs().length}</span>
       </div>
       <SessionList compact={compact} />
       <div class="side-bottom">
@@ -529,6 +535,12 @@ function Palette() {
       icon: KeyRound,
       run: () => modal({ kind: 'model', id: s.id }),
     },
+    ...(['Models', 'Memory', 'Agents', 'Report'] as const).map((page) => ({
+      title: 'Project ' + page,
+      detail: project().name,
+      icon: FolderKanban,
+      run: () => openProject(page),
+    })),
     ...sortedTabs().map((t) => ({
       title: title(t),
       detail: 'Session · ' + (profile(t.provider)?.name || 'Removed provider'),
@@ -647,7 +659,7 @@ export function ModalLayer() {
       </Dialog>
     )
   if (m.kind === 'palette') return <Palette />
-  if (m.kind === 'provider') return <ProviderDialog action={m.action} id={m.id} />
+  if (m.kind === 'provider') return <ProviderDialog {...m} />
   if (m.kind === 'prices') return <PricesDialog route={m.route} />
   if (m.kind === 'model') return <ModelSelect s={db.tabs.find((t) => t.id === m.id)!} />
   if (m.kind === 'rename') return <SessionSettings s={db.tabs.find((t) => t.id === m.id)!} />
@@ -692,12 +704,14 @@ export function ModalLayer() {
         {closing
           ? 'Active requests will stop. Providers may charge for work already started.'
           : tests
-            ? 'Remove saved cache diagnostics from this device. Chat sessions will be kept.'
+            ? 'Remove saved cache diagnostics from this project. Chat sessions will be kept.'
             : deleteSession
               ? 'Remove “' +
                 title(deleteSession) +
                 '” and its messages from this device? This cannot be undone.'
-              : 'Remove all sessions, drafts, local tool inputs and cache tests from this device. This cannot be undone.'}
+              : 'Remove all sessions, notes, report drafts, local tool inputs and cache tests in ' +
+                project().name +
+                '? Daily spend totals are retained. This cannot be undone.'}
       </p>
       <div class="actions end">
         <button data-first class="btn" onClick={dismiss}>
@@ -708,7 +722,7 @@ export function ModalLayer() {
           onClick={() => {
             if (closing) closeNow()
             else if (tests) {
-              db.probes = []
+              db.probes = db.probes.filter((p) => !inProject(p))
               ui.filter = ''
               dismiss()
               draw(true)

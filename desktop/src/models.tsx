@@ -28,6 +28,7 @@ import {
 } from './catalog'
 import {
   chooseModel,
+  permitted,
   editProvider,
   priceKey,
   modal,
@@ -212,187 +213,194 @@ function ProviderList({ session }: { session?: Session }) {
       )}
       {session && <h3>Providers</h3>}
       <div class={'provider-list' + (session ? '' : ' catalog-settings')}>
-        {ui.profiles.map((p) => {
-          const all = models(p.id)
-          const visible = enabled(p.id)
-          const allowed = new Set(visible.map((m) => m.id))
-          const busy = loading.has(p.id)
-          const err = errors.get(p.id)
-          const search = session ? filtered : modelQuery.trim()
-          const rows = (session ? visible : all).filter(
-            (m) =>
-              matches({ provider: p.id, model: m.id }, search, m) &&
-              (mode === 'All' || (mode === 'Enabled' ? allowed.has(m.id) : !allowed.has(m.id))),
-          )
-          const auto = !!session && !!filtered
-          const expanded = auto ? rows.length > 0 : open === p.id
-          if (auto && !rows.length && !busy) return null
-          const catalog = settings.catalogs[p.id]
-          return (
-            <section class={'provider-block' + (expanded ? ' expanded' : '')} key={p.id}>
-              <button
-                type="button"
-                class="provider-head"
-                aria-expanded={expanded}
-                aria-label={p.name}
-                onClick={() => {
-                  if (auto) {
-                    setQuery('')
-                    setOpen(p.id)
-                  } else expand(p.id)
-                }}
-              >
-                <i class={'dot' + (p.configured ? ' ok' : '')} />
-                <strong>{p.name}</strong>
-                <span class="spacer" />
-                {!session && (
-                  <small>
-                    {!p.configured
-                      ? 'No key'
-                      : catalog
-                        ? visible.length + ' / ' + all.length + ' enabled'
-                        : p.keyless
-                          ? 'Local · No key'
-                          : p.custom
-                            ? 'Key saved'
-                            : 'Key detected'}
-                  </small>
-                )}
-                {busy ? <span class="spinner" /> : <ChevronDown />}
-              </button>
-              {expanded && (
-                <div class="catalog-body">
+        {ui.profiles
+          .filter((p) => permitted(p.id))
+          .map((p) => {
+            const all = models(p.id)
+            const visible = enabled(p.id)
+            const allowed = new Set(visible.map((m) => m.id))
+            const busy = loading.has(p.id)
+            const err = errors.get(p.id)
+            const search = session ? filtered : modelQuery.trim()
+            const rows = (session ? visible : all).filter(
+              (m) =>
+                matches({ provider: p.id, model: m.id }, search, m) &&
+                (mode === 'All' || (mode === 'Enabled' ? allowed.has(m.id) : !allowed.has(m.id))),
+            )
+            const auto = !!session && !!filtered
+            const expanded = auto ? rows.length > 0 : open === p.id
+            if (auto && !rows.length && !busy) return null
+            const catalog = settings.catalogs[p.id]
+            return (
+              <section class={'provider-block' + (expanded ? ' expanded' : '')} key={p.id}>
+                <button
+                  type="button"
+                  class="provider-head"
+                  aria-expanded={expanded}
+                  aria-label={p.name}
+                  onClick={() => {
+                    if (auto) {
+                      setQuery('')
+                      setOpen(p.id)
+                    } else expand(p.id)
+                  }}
+                >
+                  <i class={'dot' + (p.configured ? ' ok' : '')} />
+                  <strong>{p.name}</strong>
+                  <span class="spacer" />
                   {!session && (
-                    <div class="catalog-info">
-                      <span class="mono clip">{p.base}</span>
-                      {p.custom ? (
-                        <span>{p.keyless ? 'Local · No key' : 'Windows protected'}</span>
-                      ) : (
-                        <span class="mono">{p.id.toUpperCase()}_API_KEY</span>
-                      )}
-                    </div>
+                    <small>
+                      {!p.configured
+                        ? 'No key'
+                        : catalog
+                          ? visible.length + ' / ' + all.length + ' enabled'
+                          : p.keyless
+                            ? 'Local · No key'
+                            : p.custom
+                              ? 'Key saved'
+                              : 'Key detected'}
+                    </small>
                   )}
-                  {!session && p.custom && (
-                    <div class="line-row provider-actions">
-                      <button class="inline" disabled={busy} onClick={() => editProvider('rotate', p.id)}>
-                        Update API key
-                      </button>
-                      <span class="spacer" />
-                      <button
-                        class="inline danger"
-                        disabled={busy}
-                        onClick={() => editProvider('remove', p.id)}
-                      >
-                        Remove provider
-                      </button>
-                    </div>
-                  )}
-                  {!p.configured && (
-                    <p class="small muted">
-                      Set {p.id.toUpperCase()}_API_KEY in your Windows user variables, then refresh keys.
-                    </p>
-                  )}
-                  {err && (
-                    <p class="catalog-error">
-                      <CloudOff />
-                      {err}{' '}
-                      {catalog ? 'Showing the last saved list.' : 'Showing locally configured models.'}
-                    </p>
-                  )}
-                  {!auto && (
-                    <div class="catalog-actions">
-                      {!session ? (
-                        <label class="field-icon grow">
-                          <Search />
-                          <input
-                            type="search"
-                            placeholder="Filter model IDs…"
-                            aria-label={'Filter ' + p.name + ' models'}
-                            value={modelQuery}
-                            onInput={(e) => setModelQuery(e.currentTarget.value)}
-                          />
-                        </label>
-                      ) : (
-                        <small class="grow">
-                          {busy ? 'Loading catalog…' : visible.length + ' enabled'}
-                        </small>
-                      )}
-                      <IconButton
-                        label={'Refresh ' + p.name + ' models'}
-                        onClick={() => loadModels(p.id, true)}
-                        disabled={busy || !p.configured}
-                      >
-                        <RefreshCw />
-                      </IconButton>
-                    </div>
-                  )}
-                  {!session && (
-                    <div class="model-bulk">
-                      <div class="segmented">
-                        {['All', 'Enabled', 'Hidden'].map((name) => (
-                          <button
-                            type="button"
-                            key={name}
-                            class={mode === name ? 'on' : ''}
-                            onClick={() => setMode(name)}
-                          >
-                            {name}
-                          </button>
-                        ))}
+                  {busy ? <span class="spinner" /> : <ChevronDown />}
+                </button>
+                {expanded && (
+                  <div class="catalog-body">
+                    {!session && (
+                      <div class="catalog-info">
+                        <span class="mono clip">{p.base}</span>
+                        {p.custom ? (
+                          <span>{p.keyless ? 'Local · No key' : 'Windows protected'}</span>
+                        ) : (
+                          <span class="mono">{p.id.toUpperCase()}_API_KEY</span>
+                        )}
                       </div>
-                      <span class="spacer" />
-                      <button
-                        class="inline"
-                        disabled={!rows.length}
-                        onClick={() =>
-                          setVisible(
-                            p.id,
-                            rows.map((r) => r.id),
-                            true,
-                          )
-                        }
-                      >
-                        Enable {search || mode !== 'All' ? 'shown' : 'all'}
-                      </button>
-                      <button
-                        class="inline muted"
-                        disabled={!rows.length}
-                        onClick={() =>
-                          setVisible(
-                            p.id,
-                            rows.map((r) => r.id),
-                            false,
-                          )
-                        }
-                      >
-                        Hide {search || mode !== 'All' ? 'shown' : 'all'}
-                      </button>
-                    </div>
-                  )}
-                  <div class="catalog-models" key={search + mode}>
-                    {rows.map((m) => (
-                      <ModelRow
-                        key={m.id}
-                        p={p}
-                        model={m}
-                        session={session}
-                        visible={allowed.has(m.id)}
-                      />
-                    ))}
-                    {!rows.length && !busy && (
+                    )}
+                    {!session && p.custom && (
+                      <div class="line-row provider-actions">
+                        <button
+                          class="inline"
+                          disabled={busy}
+                          onClick={() => editProvider('rotate', p.id)}
+                        >
+                          Update API key
+                        </button>
+                        <span class="spacer" />
+                        <button
+                          class="inline danger"
+                          disabled={busy}
+                          onClick={() => editProvider('remove', p.id)}
+                        >
+                          Remove provider
+                        </button>
+                      </div>
+                    )}
+                    {!p.configured && (
                       <p class="small muted">
-                        {session
-                          ? 'All models are hidden. Enable one in Settings.'
-                          : 'No models match the filter.'}
+                        Set {p.id.toUpperCase()}_API_KEY in your Windows user variables, then refresh
+                        keys.
                       </p>
                     )}
+                    {err && (
+                      <p class="catalog-error">
+                        <CloudOff />
+                        {err}{' '}
+                        {catalog ? 'Showing the last saved list.' : 'Showing locally configured models.'}
+                      </p>
+                    )}
+                    {!auto && (
+                      <div class="catalog-actions">
+                        {!session ? (
+                          <label class="field-icon grow">
+                            <Search />
+                            <input
+                              type="search"
+                              placeholder="Filter model IDs…"
+                              aria-label={'Filter ' + p.name + ' models'}
+                              value={modelQuery}
+                              onInput={(e) => setModelQuery(e.currentTarget.value)}
+                            />
+                          </label>
+                        ) : (
+                          <small class="grow">
+                            {busy ? 'Loading catalog…' : visible.length + ' enabled'}
+                          </small>
+                        )}
+                        <IconButton
+                          label={'Refresh ' + p.name + ' models'}
+                          onClick={() => loadModels(p.id, true)}
+                          disabled={busy || !p.configured}
+                        >
+                          <RefreshCw />
+                        </IconButton>
+                      </div>
+                    )}
+                    {!session && (
+                      <div class="model-bulk">
+                        <div class="segmented">
+                          {['All', 'Enabled', 'Hidden'].map((name) => (
+                            <button
+                              type="button"
+                              key={name}
+                              class={mode === name ? 'on' : ''}
+                              onClick={() => setMode(name)}
+                            >
+                              {name}
+                            </button>
+                          ))}
+                        </div>
+                        <span class="spacer" />
+                        <button
+                          class="inline"
+                          disabled={!rows.length}
+                          onClick={() =>
+                            setVisible(
+                              p.id,
+                              rows.map((r) => r.id),
+                              true,
+                            )
+                          }
+                        >
+                          Enable {search || mode !== 'All' ? 'shown' : 'all'}
+                        </button>
+                        <button
+                          class="inline muted"
+                          disabled={!rows.length}
+                          onClick={() =>
+                            setVisible(
+                              p.id,
+                              rows.map((r) => r.id),
+                              false,
+                            )
+                          }
+                        >
+                          Hide {search || mode !== 'All' ? 'shown' : 'all'}
+                        </button>
+                      </div>
+                    )}
+                    <div class="catalog-models" key={search + mode}>
+                      {rows.map((m) => (
+                        <ModelRow
+                          key={m.id}
+                          p={p}
+                          model={m}
+                          session={session}
+                          visible={allowed.has(m.id)}
+                        />
+                      ))}
+                      {!rows.length && !busy && (
+                        <p class="small muted">
+                          {session
+                            ? 'All models are hidden. Enable one in Settings.'
+                            : 'No models match the filter.'}
+                        </p>
+                      )}
+                    </div>
+                    {!session && <CustomModel id={p.id} />}
                   </div>
-                  {!session && <CustomModel id={p.id} />}
-                </div>
-              )}
-            </section>
-          )
-        })}
+                )}
+              </section>
+            )
+          })}
         {filtered &&
           !ui.profiles.some(
             (p) =>

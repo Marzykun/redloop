@@ -74,7 +74,12 @@ impl Engine {
             if let Some(cursor) = after.take() {
                 page.query_pairs_mut().append_pair("after", &cursor);
             }
-            let request = self.http.get(page).timeout(Duration::from_secs(18));
+            let client = if profile.local() {
+                &self.local_http
+            } else {
+                &self.http
+            };
+            let request = client.get(page).timeout(Duration::from_secs(18));
             let mut response = providers::authorize(request, key)
                 .send()
                 .await
