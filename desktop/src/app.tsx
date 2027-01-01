@@ -20,6 +20,7 @@ import { Borders, collapse, cycleTab, ModalLayer, Sidebar, Titlebar } from './na
 import { Chat } from './chat'
 import { Cache } from './cache'
 import { Research, Tool, ToolDirectory } from './tools'
+import { FindingReview } from './finding-review'
 import { Settings } from './settings'
 import { inspect } from './run-inspection'
 import './app.css'
@@ -67,7 +68,7 @@ function LocalTools() {
     <>
       {Array.from(visited.current).map((id) => (
         <div key={id} class="scroll-page" hidden={ui.page !== 'tools' || ui.tool !== id}>
-          <Tool id={id} />
+          {id === 'decepticon' ? <FindingReview /> : <Tool id={id} />}
         </div>
       ))}
     </>

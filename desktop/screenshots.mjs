@@ -169,8 +169,13 @@ try {
   await save('costs')
   await click('Security tools')
   await page.locator('.tool-tile').first().waitFor()
-  await page.setViewportSize({ width: 1360, height: 880 })
+  await page.setViewportSize({ width: 1360, height: 1020 })
   await save('tools')
+  await page.locator('.tool-tile').filter({ hasText: 'Decepticon reports' }).click()
+  await click('Try example')
+  await page.getByRole('checkbox', { name: 'Resolved FIND-001' }).click()
+  await page.setViewportSize({ width: 1360, height: 960 })
+  await save('finding-review')
   await click('Cache usage')
   await page.locator('.usage-table').waitFor()
   await page.setViewportSize({ width: 1360, height: 960 })
@@ -202,7 +207,7 @@ try {
   await save('direct')
   assert.equal(await page.evaluate(() => window.requests.filter((item) => item.op === 'start').length), 0)
   assert.deepEqual(errors, [])
-  console.log('Captured eleven views with synthetic data only.')
+  console.log('Captured twelve views with synthetic data only.')
 } finally {
   await browser.close()
 }

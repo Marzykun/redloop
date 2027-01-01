@@ -13,6 +13,7 @@ import {
   Globe,
   LockKeyhole,
   Clock3,
+  ClipboardCheck,
   Gauge,
   Unlink,
   ScanEye,
@@ -21,7 +22,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-preact'
-import { cancel, draw, lookup, services, show, ui, type Service, type ToolId } from './store'
+import { cancel, draw, lookup, services, show, ui, type Service, type InspectionId } from './store'
 import { readText, type Report } from './inspect'
 import { inspect } from './run-inspection'
 import { Options, OutputActions, Switch } from './common'
@@ -63,6 +64,13 @@ export const toolkit = [
     desc: 'Triage existing findings and compare them with a baseline.',
   },
   {
+    id: 'decepticon',
+    title: 'Decepticon reports',
+    icon: ClipboardCheck,
+    label: 'Review findings',
+    desc: 'Turn completed Markdown findings into a local remediation checklist.',
+  },
+  {
     id: 'sbom',
     title: 'SBOM inventory',
     icon: Boxes,
@@ -91,7 +99,7 @@ export const toolkit = [
     desc: 'Find exact text with line numbers and surrounding context.',
   },
 ] as const
-const placeholders: Record<ToolId, string> = {
+const placeholders: Record<InspectionId, string> = {
   cvss: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H',
   timeline: 'Paste logs with timestamps like 2026-12-31T08:00:00Z…',
   defang: 'Paste indicators or an excerpt for your report…',
@@ -288,7 +296,7 @@ function Results({ report }: { report: Report }) {
   )
 }
 
-export function Tool({ id }: { id: ToolId }) {
+export function Tool({ id }: { id: InspectionId }) {
   const tool = toolkit.find((t) => t.id === id)!
   const [value, setValue] = useState('')
   const [second, setSecond] = useState('')

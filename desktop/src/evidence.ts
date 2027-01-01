@@ -1,6 +1,6 @@
 import { readText, type Report } from './inspect'
 import { inspect } from './run-inspection'
-import { active, draw, notify, pending, post, type Session, type ToolId } from './store'
+import { active, draw, notify, pending, post, type Session, type InspectionId } from './store'
 
 export const evidence = new Map<string, { name: string; value: string }>()
 export async function linkFile(s: Session, file: File) {
@@ -37,7 +37,7 @@ export function processEvidence(s: Session, id: string, token: number, args: Rec
   try {
     inspect(
       {
-        id: operation as ToolId,
+        id: operation as InspectionId,
         value,
         secondary: typeof args.query === 'string' ? args.query.slice(0, 200) : '',
         toggle: operation === 'redact',

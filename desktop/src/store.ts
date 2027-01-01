@@ -13,8 +13,9 @@ import {
   type Route,
 } from './catalog'
 export type Page = 'chat' | 'tools' | 'research' | 'cache' | 'settings' | 'extensions'
-export type ToolId =
+export type InspectionId =
   'redact' | 'sarif' | 'sbom' | 'hash' | 'headers' | 'find' | 'timeline' | 'defang' | 'cvss'
+export type ToolId = InspectionId | 'decepticon'
 export type Service = 'paper_search' | 'advisory_lookup'
 type ToolName = Service | 'inspect_evidence' | 'browser_read' | 'delegate_task' | 'list_models'
 type BrowserStatus = {

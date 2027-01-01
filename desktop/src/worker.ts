@@ -11,10 +11,10 @@ import {
   cvss,
   type Report,
 } from './inspect'
-import type { ToolId } from './store'
+import type { InspectionId } from './store'
 
 export type Input = {
-  id: ToolId
+  id: InspectionId
   value: string
   secondary: string
   file?: File

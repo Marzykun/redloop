@@ -12,7 +12,7 @@ The screenshots use the production interface with simulated sessions, catalogs, 
 
 Build the app using the [Windows instructions](#build-the-windows-app). Open **Redloop** from the Start menu after installing, or extract the complete `build\Redloop-Windows-x64.zip` and launch `Redloop.exe`. Keep the loader, browser helper and extension folder with the executable. The app uses the [Microsoft WebView2 Runtime](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution). Node and Rust are build dependencies only.
 
-**You can use all nine local tools without a provider key.** For chat, [connect a custom endpoint](#connect-a-custom-provider) or set a built-in key in Windows **Edit environment variables for your account**. Keep keys out of the source tree and chat history.
+**You can use all ten local tools without a provider key.** For chat, [connect a custom endpoint](#connect-a-custom-provider) or set a built-in key in Windows **Edit environment variables for your account**. Keep keys out of the source tree and chat history.
 
 | Provider | Windows user variable |
 | --- | --- |
@@ -102,6 +102,7 @@ To verify an installed setup, disconnect any linked page and keep the desktop ap
 | CVSS calculator | Calculate the base score and severity of a complete [FIRST CVSS v3.1](https://www.first.org/cvss/v3.1/specification-document) vector. Temporal and environmental fields are excluded. |
 | Redact text | Mask common authorization headers, key assignments, private key blocks and token formats. Email and IPv4 masking is optional. Review the result for missed secrets. |
 | SARIF review | Inspect inline SARIF 2.1.0 JSON results and optionally compare another report. Each report is limited to 10,000 results. No files or URLs from the report are followed. |
+| [Decepticon reports](#review-decepticon-findings) | Review up to 100 individual Markdown findings from one assessment and copy a remediation checklist. |
 | SBOM inventory | Read up to 10,000 CycloneDX JSON components or SPDX 2.x JSON packages. Review versions and missing license metadata. |
 | File integrity | Calculate SHA-256, SHA-384 or SHA-512 for a local file up to 64 MiB and compare an optional reference digest. |
 | HTTP headers | Review a pasted browser document response. No request is sent to a host. |
@@ -110,6 +111,16 @@ To verify an installed setup, disconnect any linked page and keep the desktop ap
 The **paperclip** puts file text directly in the draft. The **file lock** links one UTF-8 document in memory to the current tab. A model can request an inspection, but you review the resulting excerpt before it goes to the provider. The digest tool is manual. **Add to draft** lets you edit any result before sending. Local text files can be up to 8 MiB. The composer accepts up to 256 KiB per message.
 
 **Research** looks up papers on Crossref and individual advisory IDs on OSV without a model call. These services receive the query. Use only public search terms. Turn on **Research** before the first message to let the model request a lookup. Each query requires approval.
+
+#### Review Decepticon findings
+
+Open **Security tools → Decepticon reports → Try example** to explore the checklist with sample data. **Import findings** accepts individual `.md` or `.markdown` files following [Decepticon’s finding conventions](https://github.com/BitterSecurity/Decepticon/blob/main/docs/agent-file-conventions.md#7-cross-agent-shared-conventions). A successful import replaces the example. No Decepticon installation, Docker service or model request is needed.
+
+![Local checklist with five synthetic findings and one resolved item](docs/screenshots/finding-review.png)
+
+Redloop reads a simple frontmatter header enclosed by `---` lines within the first 16 KiB of a UTF-8 file. Use a single-line `title` and an `id` or `finding_id` such as `FIND-001`. Missing or unrecognized severity is shown as **Unrated**. The importer ignores report bodies, never opens linked evidence and does not accept conversation exports or aggregate reports. Common secrets in titles are masked on a best-effort basis. Review the screen before sharing.
+
+Filter by severity or status, then check off fixes you have verified. **Copy checklist** copies only visible IDs, severities and statuses. Redloop keeps the first entry for a duplicate ID and warns about conflicting titles or severities. Clear the list before reviewing a different assessment. The list and status changes stay in memory until cleared or the app exits. Source files stay unchanged.
 
 ### History and cache behavior
 
